@@ -1,0 +1,21 @@
+# Bağımlılıklar ve yerel araç klasörleri
+node_modules/
+tools/
+.playwright-mcp/
+
+# Yerel veriler, gizli anahtarlar, çerezler ve modeller
+data/
+models/*
+!models/.gitkeep
+
+# Ortam değişkenleri ve geçici dosyalar
+.env
+.env.*
+!.env.example
+_tmp_*
+*.log
+muhendis.html
+
+# İşletim sistemi dosyaları
+.DS_Store
+Thumbs.db

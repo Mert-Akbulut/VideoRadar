@@ -1,0 +1,45 @@
+{
+  "paths": {
+    "inboxDir": "data/inbox",
+    "reportsDir": "data/reports",
+    "modelsDir": "models"
+  },
+  "subtitles": {
+    "enabled": true,
+    "preferredLanguages": ["tr", "en"]
+  },
+  "asr": {
+    "provider": "ffmpeg-whisper",
+    "language": "auto",
+    "translate": false,
+    "useGpu": true,
+    "gpuDevice": 0,
+    "model": "ggml-large-v3-turbo-q5_0.bin",
+    "modelUrl": "https://huggingface.co/ggerganov/whisper.cpp/resolve/main/ggml-large-v3-turbo-q5_0.bin",
+    "providers": {
+      "ffmpeg-whisper": {
+        "queueSeconds": 15,
+        "format": "json"
+      },
+      "openai-compatible": {
+        "baseUrl": "https://api.groq.com/openai/v1/audio/transcriptions",
+        "model": "whisper-large-v3-turbo",
+        "apiKeyEnv": "VIDEORADAR_ASR_API_KEY"
+      }
+    }
+  },
+  "keyframes": {
+    "shortVideoMinFrames": 6,
+    "shortVideoMaxFrames": 8,
+    "minFrames": 8,
+    "maxFrames": 12,
+    "sceneThreshold": 0.25,
+    "frameWidth": 1280,
+    "contactSheetCols": 4,
+    "shortContactSheetTileWidth": 560,
+    "contactSheetTileWidth": 480
+  },
+  "comments": {
+    "maxTopComments": 15
+  }
+}

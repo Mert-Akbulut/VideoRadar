@@ -1,0 +1,856 @@
+<!DOCTYPE html>
+<html lang="tr" data-theme="light">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>VideoRadar — Doğrulama &amp; Analiz Stüdyosu</title>
+  <link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none'%3E%3Crect width='24' height='24' rx='5' fill='%23191919'/%3E%3Ccircle cx='12' cy='12' r='8.5' stroke='%23FFFFFF' stroke-width='1.5' opacity='0.32'/%3E%3Ccircle cx='12' cy='12' r='4.5' stroke='%23FFFFFF' stroke-width='1.5' opacity='0.64'/%3E%3Cline x1='12' y1='12' x2='18.2' y2='5.8' stroke='%232563EB' stroke-width='2' stroke-linecap='round'/%3E%3Ccircle cx='12' cy='12' r='2' fill='%232563EB'/%3E%3C/svg%3E" />
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link
+    href="https://fonts.googleapis.com/css2?family=Geist:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500;600;700&display=swap"
+    rel="stylesheet"
+  />
+  <script>
+    try {
+      const saved = localStorage.getItem('videoradar-theme');
+      if (saved === 'light' || saved === 'dark') {
+        document.documentElement.setAttribute('data-theme', saved);
+      }
+    } catch {}
+  </script>
+  <link rel="stylesheet" href="/styles.css" />
+</head>
+<body>
+  <div class="app-shell">
+    <aside class="sidebar" aria-label="Ana menü">
+      <div class="brand">
+        <div class="brand-mark" aria-hidden="true">
+          <svg width="22" height="22" viewBox="0 0 24 24" fill="none">
+            <circle cx="12" cy="12" r="9.5" stroke="currentColor" stroke-width="1.6" opacity="0.35" />
+            <circle cx="12" cy="12" r="5" stroke="currentColor" stroke-width="1.6" opacity="0.65" />
+            <line x1="12" y1="12" x2="18.8" y2="5.2" stroke="var(--accent)" stroke-width="2" stroke-linecap="round" />
+            <circle cx="12" cy="12" r="2.2" fill="var(--accent)" />
+          </svg>
+        </div>
+        <div>
+          <div class="brand-name">VideoRadar</div>
+          <div class="brand-sub">Yerel Doğrulama Stüdyosu</div>
+        </div>
+      </div>
+
+      <nav class="nav-list" aria-label="Görünümler">
+        <button type="button" class="nav-btn m-btn m-focus-ring is-active" data-view="radar">
+          <span class="nav-label">
+            <svg class="ui-icon" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M19.07 4.93A10 10 0 0 0 6.99 3.34"/><path d="M4 6h.01"/><path d="M2.29 9.62A10 10 0 1 0 21.31 8.35"/><path d="M16.24 7.76A6 6 0 1 0 8.23 16.67"/><path d="M12 18h.01"/><path d="M17.99 11.66A6 6 0 0 1 15.77 16.67"/><circle cx="12" cy="12" r="2"/><path d="m13.41 10.59 5.66-5.66"/></svg>
+            <span>Radar</span>
+          </span>
+          <span class="nav-count is-alert" id="nav-active-count" hidden>0</span>
+        </button>
+        <button type="button" class="nav-btn m-btn m-focus-ring" data-view="archive">
+          <span class="nav-label">
+            <svg class="ui-icon" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect width="20" height="5" x="2" y="3" rx="1"/><path d="M4 8v11a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8"/><path d="M10 12h4"/></svg>
+            <span>Arşiv</span>
+          </span>
+          <span class="nav-count" id="nav-archive-count" title="Toplam incelenen araç">0</span>
+        </button>
+      </nav>
+
+      <div class="sidebar-footer">
+        <div class="footer-btn-stack">
+          <button type="button" class="theme-toggle-btn m-btn m-focus-ring" id="open-profile-modal-btn">
+            <svg class="ui-icon" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12.22 2h-.44a2 2 0 0 0-2 2v.18a2 2 0 0 1-1 1.73l-.43.25a2 2 0 0 1-2 0l-.15-.08a2 2 0 0 0-2.73.73l-.22.38a2 2 0 0 0 .73 2.73l.15.1a2 2 0 0 1 1 1.72v.51a2 2 0 0 1-1 1.74l-.15.09a2 2 0 0 0-.73 2.73l.22.38a2 2 0 0 0 2.73.73l.15-.08a2 2 0 0 1 2 0l.43.25a2 2 0 0 1 1 1.73V20a2 2 0 0 0 2 2h.44a2 2 0 0 0 2-2v-.18a2 2 0 0 1 1-1.73l.43-.25a2 2 0 0 1 2 0l.15.08a2 2 0 0 0 2.73-.73l.22-.39a2 2 0 0 0-.73-2.73l-.15-.08a2 2 0 0 1-1-1.74v-.5a2 2 0 0 1 1-1.74l.15-.09a2 2 0 0 0 .73-2.73l-.22-.38a2 2 0 0 0-2.73-.73l-.15.08a2 2 0 0 1-2 0l-.43-.25a2 2 0 0 1-1-1.73V4a2 2 0 0 0-2-2z"/><circle cx="12" cy="12" r="3"/></svg>
+            <span>Ayarlar / Profil</span>
+          </button>
+          <button type="button" class="theme-toggle-btn m-btn m-focus-ring" id="theme-toggle-btn" title="Temayı değiştir">
+            <span class="theme-toggle-icon" id="theme-toggle-icon" aria-hidden="true">
+              <svg class="ui-icon" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3a6 6 0 0 0 9 9 9 9 0 1 1-9-9Z"/></svg>
+            </span>
+            <span id="theme-toggle-label">Koyu Tema</span>
+          </button>
+        </div>
+        <div class="status-pill" id="sse-indicator" title="Bağlantı durumu">
+          <span class="dot" aria-hidden="true"></span>
+          <span id="sse-label">Bağlanıyor</span>
+        </div>
+      </div>
+    </aside>
+
+    <main class="main-area" id="main-content">
+      <!-- TAB 1: RADAR (Doğrulama Stüdyosu) -->
+      <section class="view is-active" id="view-radar" aria-labelledby="heading-radar">
+        <header class="view-header radar-studio-header">
+          <div>
+            <h1 id="heading-radar">Radar</h1>
+            <p class="view-lead">Video, slayt, haber veya makale linklerini tek tek ya da alt alta yapıştırın; ön işleme ve canlı doğrulama otomatik sırayla tamamlanır.</p>
+          </div>
+        </header>
+
+        <!-- Real-Data 4-Metric Studio KPI Strip -->
+        <div class="radar-kpi-strip" id="radar-kpi-strip" aria-label="Arşiv özet metrikleri">
+          <div class="kpi-tile">
+            <span class="kpi-label">Toplam Rapor</span>
+            <div class="kpi-value-row">
+              <strong class="kpi-value tabular-nums" id="kpi-total-reports">—</strong>
+              <span class="kpi-sub">doğrulandı</span>
+            </div>
+          </div>
+          <div class="kpi-tile">
+            <span class="kpi-label">İncelenen Araç</span>
+            <div class="kpi-value-row">
+              <strong class="kpi-value tabular-nums" id="kpi-total-tools">—</strong>
+              <span class="kpi-sub">benzersiz</span>
+            </div>
+          </div>
+          <div class="kpi-tile">
+            <span class="kpi-label">Yüksek Fayda 7+</span>
+            <div class="kpi-value-row">
+              <strong class="kpi-value tabular-nums is-accent" id="kpi-high-usefulness">—</strong>
+              <span class="kpi-sub">öncelikli</span>
+            </div>
+          </div>
+          <div class="kpi-tile">
+            <span class="kpi-label">Kurulu Araç</span>
+            <div class="kpi-value-row">
+              <strong class="kpi-value tabular-nums is-ok" id="kpi-installed-tools">—</strong>
+              <span class="kpi-sub">ortamında</span>
+            </div>
+          </div>
+        </div>
+
+        <div class="radar-composer-wrap">
+          <div class="radar-ambient-glow" aria-hidden="true"></div>
+          <form id="radar-form" class="radar-composer">
+            <label for="urls-input" class="sr-only">Video, slayt, haber veya makale bağlantıları (Satır başına bir link)</label>
+            <textarea
+              id="urls-input"
+              class="radar-command-input"
+              rows="2"
+              placeholder="Video, slayt, haber veya makale bağlantısı yapıştırın (çoklu analiz için satır başına bir link)..."
+            ></textarea>
+
+            <div class="radar-composer-bar">
+              <div class="radar-bar-left">
+                <input type="file" id="file-input" accept=".mp4,.mov,.mkv,.webm,.m4v,.avi" hidden />
+                <button type="button" class="btn btn-ghost btn-sm radar-bar-btn m-btn m-focus-ring" id="file-pick-btn">
+                  <svg class="ui-icon" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="17 8 12 3 7 8"/><line x1="12" x2="12" y1="3" y2="15"/></svg>
+                  <span>Yerel Video Yükle</span>
+                </button>
+                <button
+                  type="button"
+                  class="btn btn-ghost btn-sm radar-bar-btn m-btn m-focus-ring"
+                  id="advanced-toggle-btn"
+                  aria-expanded="false"
+                  aria-controls="advanced-options"
+                >
+                  <svg class="ui-icon" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><line x1="21" x2="14" y1="4" y2="4"/><line x1="10" x2="3" y1="4" y2="4"/><line x1="21" x2="12" y1="12" y2="12"/><line x1="8" x2="3" y1="12" y2="12"/><line x1="21" x2="16" y1="20" y2="20"/><line x1="12" x2="3" y1="20" y2="20"/><line x1="14" x2="14" y1="2" y2="6"/><line x1="8" x2="8" y1="10" y2="14"/><line x1="16" x2="16" y1="18" y2="22"/></svg>
+                  <span>Gelişmiş</span>
+                </button>
+              </div>
+              <div class="radar-bar-right">
+                <span class="composer-detect-hint" id="url-detect-pill" hidden></span>
+                <button type="submit" class="btn btn-primary btn-sm radar-submit-btn m-btn m-btn--elevated m-focus-ring" id="radar-submit-btn">
+                  <svg class="ui-icon" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M9.937 15.5A2 2 0 0 0 8.5 14.063l-6.135-1.582a.5.5 0 0 1 0-.962L8.5 9.936A2 2 0 0 0 9.937 8.5l1.582-6.135a.5.5 0 0 1 .963 0L14.063 8.5A2 2 0 0 0 15.5 9.937l6.135 1.581a.5.5 0 0 1 0 .964L15.5 14.063a2 2 0 0 0-1.437 1.437l-1.582 6.135a.5.5 0 0 1-.963 0z"/></svg>
+                  <span>Analiz Et</span>
+                  <kbd class="kbd-hint" aria-hidden="true">Ctrl+↵</kbd>
+                </button>
+              </div>
+            </div>
+
+            <div class="advanced-drawer" id="advanced-options" hidden>
+              <div class="advanced-body">
+                <div class="segmented" role="radiogroup" aria-label="Analiz modu">
+                  <button type="button" class="seg-btn" data-analysis-mode="fast" aria-checked="false">Hızlı Analiz (~1 dk)</button>
+                  <button type="button" class="seg-btn is-active" data-analysis-mode="deep" aria-checked="true">Derin Doğrulama</button>
+                </div>
+                <div class="option-row">
+                  <label class="checkbox-label">
+                    <input type="checkbox" id="opt-no-subs" />
+                    <span>Altyazıları atla (doğrudan Whisper)</span>
+                  </label>
+                  <label class="checkbox-label">
+                    <input type="checkbox" id="opt-no-gpu" />
+                    <span>CPU modunu zorla</span>
+                  </label>
+                  <label class="checkbox-label">
+                    <input type="checkbox" id="opt-force" />
+                    <span>Aynı linki zorla yeniden analiz et</span>
+                  </label>
+                </div>
+              </div>
+            </div>
+          </form>
+
+          <div class="inline-alert" id="radar-error" role="alert" hidden></div>
+          <div id="duplicate-notice" class="duplicate-banner" hidden></div>
+        </div>
+
+        <!-- Thin Live Pipeline Strip: ONLY visible when an active or errored job exists -->
+        <div id="live-strip-wrap" class="section-block live-strip-section" hidden>
+          <div class="section-heading live-strip-heading">
+            <h2>Canlı İşlem Şeridi</h2>
+            <span class="mono-tag" id="pipeline-live-badge">Çalışıyor</span>
+          </div>
+          <div id="live-job-container" class="stack-md"></div>
+        </div>
+
+        <!-- Recent Completed Reports (6 cards: 3x2 full grid on desktop) -->
+        <div class="section-block recent-reports-section">
+          <div class="section-heading">
+            <h2>Son Tamamlanan Raporlar</h2>
+            <button type="button" class="btn btn-ghost btn-sm m-btn m-focus-ring" data-jump-view="archive">
+              <span>Tüm Arşivi Gör</span>
+              <svg class="ui-icon" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 12h14"/><path d="m12 5 7 7-7 7"/></svg>
+            </button>
+          </div>
+          <div id="recent-reports-grid" class="recent-grid">
+            <div class="recent-card-skeleton" aria-hidden="true"><div class="m-skeleton sk-media"></div><div class="sk-body"><div class="m-skeleton sk-title"></div><div class="m-skeleton sk-line"></div><div class="m-skeleton sk-line-short"></div></div></div>
+            <div class="recent-card-skeleton" aria-hidden="true"><div class="m-skeleton sk-media"></div><div class="sk-body"><div class="m-skeleton sk-title"></div><div class="m-skeleton sk-line"></div><div class="m-skeleton sk-line-short"></div></div></div>
+            <div class="recent-card-skeleton" aria-hidden="true"><div class="m-skeleton sk-media"></div><div class="sk-body"><div class="m-skeleton sk-title"></div><div class="m-skeleton sk-line"></div><div class="m-skeleton sk-line-short"></div></div></div>
+          </div>
+        </div>
+      </section>
+
+      <!-- TAB 2: ARŞİV (Araç & Yöntem Master-Detail + Videolar & Makaleler + Kanallar) -->
+      <section class="view" id="view-archive" aria-labelledby="heading-archive" hidden>
+        <!-- 1. Şerit: Kompakt Üst Başlık Çubuğu -->
+        <header class="archive-topbar">
+          <div class="archive-topbar-left">
+            <h1 id="heading-archive" class="archive-heading">Arşiv</h1>
+            <div class="segmented archive-tab-segmented" role="tablist" aria-label="Arşiv görünümü">
+              <button type="button" class="seg-btn m-focus-ring is-active" data-archive-tab="tools" role="tab" aria-selected="true">Araçlar &amp; Yöntemler</button>
+              <button type="button" class="seg-btn m-focus-ring" data-archive-tab="sources" role="tab" aria-selected="false">Videolar &amp; Makaleler</button>
+              <button type="button" class="seg-btn m-focus-ring" data-archive-tab="channels" role="tab" aria-selected="false">Kanallar</button>
+            </div>
+          </div>
+
+          <div class="archive-topbar-right" id="archive-topbar-controls">
+            <div class="filter-search archive-topbar-search">
+              <label for="archive-search" class="sr-only">Ara</label>
+              <svg class="ui-icon input-leading-icon" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="11" cy="11" r="8"/><path d="m21 21-4.3-4.3"/></svg>
+              <input id="archive-search" type="search" placeholder="Araç, yöntem, konu, kanal veya #14 ara..." />
+            </div>
+
+            <div class="quick-pills-actions" id="archive-tools-actions">
+              <button type="button" class="btn btn-secondary btn-sm library-chat-trigger m-btn m-focus-ring" id="open-library-chat-btn">
+                <svg class="ui-icon" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z"/><path d="M8 10h.01"/><path d="M12 10h.01"/><path d="M16 10h.01"/></svg>
+                <span>Kütüphane Sohbeti</span>
+              </button>
+
+              <div class="sort-select-wrap">
+                <svg class="ui-icon select-leading-icon" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m3 16 4 4 4-4"/><path d="M7 20V4"/><path d="m21 8-4-4-4 4"/><path d="M17 4v16"/></svg>
+                <select id="filter-sort" class="select-input select-sm select-with-icon" aria-label="Sıralama">
+                  <option value="newest">En Yeni</option>
+                  <option value="oldest">En Eski</option>
+                  <option value="usefulness_desc">En Yüksek Fayda</option>
+                  <option value="credibility_desc">En Yüksek Gerçeklik</option>
+                </select>
+              </div>
+
+              <div class="overflow-menu" id="archive-actions-menu">
+                <button
+                  type="button"
+                  class="btn btn-secondary btn-sm overflow-menu-trigger m-btn m-focus-ring"
+                  id="archive-actions-menu-btn"
+                  aria-haspopup="menu"
+                  aria-expanded="false"
+                  aria-controls="archive-actions-dropdown"
+                  aria-label="İşlemler menüsü"
+                  title="İşlemler"
+                >
+                  <svg class="ui-icon" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="1"/><circle cx="19" cy="12" r="1"/><circle cx="5" cy="12" r="1"/></svg>
+                </button>
+                <div class="overflow-menu-dropdown m-popover" id="archive-actions-dropdown" role="menu">
+                  <a
+                    class="overflow-menu-item"
+                    role="menuitem"
+                    id="archive-export-md-btn"
+                    href="/api/export/markdown?minUsefulness=6"
+                    download
+                    title="Araç ve yöntemleri Markdown bilgi bankası olarak indir"
+                  >
+                    <svg class="ui-icon" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" x2="12" y1="15" y2="3"/></svg>
+                    <span>MD İndir</span>
+                  </a>
+                  <button type="button" class="overflow-menu-item" role="menuitem" id="open-bulk-cleanup-btn">
+                    <svg class="ui-icon" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 6h18"/><path d="M19 6v14c0 1-1 2-2 2H7c-1 0-2-1-2-2V6"/><path d="M8 6V4c0-1 1-2 2-2h4c1 0 2 1 2 2v2"/></svg>
+                    <span>Toplu Temizlik</span>
+                  </button>
+                </div>
+              </div>
+            </div>
+          </div>
+        </header>
+
+        <div id="archive-list-pane">
+          <!-- 2. Şerit: İnce Filtre Barı + Detaylı Filtre Popover Tetikleyici + Sayaç -->
+          <div class="archive-filter-strip">
+            <div class="archive-filter-strip-left">
+              <div class="quick-pills" role="group" aria-label="Hızlı filtreler">
+                <button type="button" class="pill-btn m-btn m-focus-ring is-active" data-quick-filter="all">Tümü</button>
+                <button type="button" class="pill-btn m-btn m-focus-ring" data-quick-filter="high_usefulness">Yüksek Fayda 7+</button>
+                <button type="button" class="pill-btn m-btn m-focus-ring" data-quick-filter="installable">Kurulabilir Araçlar</button>
+                <button type="button" class="pill-btn m-btn m-focus-ring" data-quick-filter="practice_info">Pratik / Bilgi</button>
+                <button type="button" class="pill-btn m-btn m-focus-ring" data-quick-filter="already_installed">Sende Zaten Var</button>
+              </div>
+
+              <div class="more-filters-wrap" id="archive-more-filters-wrap">
+                <button
+                  type="button"
+                  class="pill-btn more-filters-trigger m-btn m-focus-ring"
+                  id="archive-more-filters-btn"
+                  aria-expanded="false"
+                  aria-controls="archive-more-filters-panel"
+                >
+                  <svg class="ui-icon" width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polygon points="22 3 2 3 10 12.46 10 19 14 21 14 12.46 22 3"/></svg>
+                  <span>Detaylı Filtreler</span>
+                  <span class="filter-active-badge tabular-nums" id="more-filters-badge" hidden>0</span>
+                </button>
+
+                <div class="more-filters-popover m-popover" id="archive-more-filters-panel" role="region" aria-label="Detaylı filtreler ve konu etiketleri">
+                  <div class="archive-filters-body">
+                    <div class="archive-select-row">
+                      <select id="filter-source-type" class="select-input select-sm" aria-label="Kaynak türü">
+                        <option value="">Tüm Kaynaklar</option>
+                        <option value="video">Video</option>
+                        <option value="carousel">Slayt</option>
+                        <option value="article">Haber / Makale</option>
+                      </select>
+                      <select id="filter-min-useful" class="select-input select-sm" aria-label="Minimum Fayda">
+                        <option value="0">Min Fayda: Tümü</option>
+                        <option value="7">Fayda 7+</option>
+                        <option value="5">Fayda 5+</option>
+                        <option value="3">Fayda 3+</option>
+                      </select>
+                      <select id="filter-min-cred" class="select-input select-sm" aria-label="Minimum Gerçeklik">
+                        <option value="0">Min Gerçeklik: Tümü</option>
+                        <option value="8">Gerçeklik 8+</option>
+                        <option value="7">Gerçeklik 7+</option>
+                      </select>
+                    </div>
+
+                    <!-- Personal Status Filter Bar (visible on Araçlar & Yöntemler tab) -->
+                    <div class="user-status-filter-bar" id="user-status-filter-bar" role="group" aria-label="Kişisel durum filtresi"></div>
+
+                    <!-- Topic Tag Filter Bar (visible on Araçlar & Yöntemler tab) -->
+                    <div class="topic-tags-bar" id="topic-tags-bar" role="group" aria-label="Konu etiketleri"></div>
+                  </div>
+                </div>
+              </div>
+            </div>
+
+            <div class="archive-filter-strip-right">
+              <span id="channel-filter-chip" class="mono-tag" hidden></span>
+              <button
+                type="button"
+                class="hidden-low-toggle-btn m-focus-ring"
+                id="toggle-hidden-low-btn"
+                aria-pressed="false"
+                hidden
+              >Düşük / Elenenler (0)</button>
+              <div id="archive-stats" class="archive-stats tabular-nums"></div>
+            </div>
+          </div>
+
+          <!-- Compact 2-Card Compare Bar (visible only when >= 1 tool selected for comparison) -->
+          <div class="compare-selection-bar" id="compare-selection-bar" hidden></div>
+
+          <div id="archive-results"></div>
+        </div>
+
+        <!-- Channels / Sites Summary Pane -->
+        <div id="archive-channels-pane" hidden>
+          <div id="channels-results"></div>
+        </div>
+      </section>
+
+      <!-- INLINE VIEW: RAPOR GÖRÜNÜMÜ (No sidebar tab — opened by clicking any record) -->
+      <section class="view" id="view-report" aria-labelledby="heading-report" hidden>
+        <div class="report-topbar">
+          <button type="button" class="btn btn-secondary btn-sm" id="report-back-btn">← Arşive Dön</button>
+          <div class="report-topbar-right">
+            <span class="mono-tag" id="report-id-pill"></span>
+            <button type="button" class="btn btn-danger-ghost btn-sm" id="report-delete-btn">Raporu Sil</button>
+          </div>
+        </div>
+        <h1 id="heading-report" class="sr-only">Rapor Görünümü</h1>
+        <div id="report-canvas"></div>
+      </section>
+    </main>
+  </div>
+
+  <!-- Settings Modal (Profil | Entegrasyonlar | Bakım & Yedek) -->
+  <dialog id="profile-dialog" class="media-dialog confirm-dialog settings-dialog" aria-labelledby="profile-dialog-title">
+    <div class="dialog-bar">
+      <div class="settings-bar-left">
+        <strong id="profile-dialog-title">Ayarlar</strong>
+        <div class="segmented" role="tablist" aria-label="Ayar sekmeleri">
+          <button type="button" class="seg-btn is-active" data-settings-tab="profile" role="tab" aria-selected="true">Profil</button>
+          <button type="button" class="seg-btn" data-settings-tab="integrations" role="tab" aria-selected="false">Entegrasyonlar</button>
+          <button type="button" class="seg-btn" data-settings-tab="maintenance" role="tab" aria-selected="false">Bakım &amp; Yedek</button>
+        </div>
+      </div>
+      <button type="button" class="btn btn-ghost btn-sm" id="profile-close-btn">Kapat (Esc)</button>
+    </div>
+
+    <div class="confirm-body settings-body">
+      <!-- Tab 1: Profil (videoradar.profile.md) -->
+      <div id="settings-pane-profile" class="settings-pane">
+        <div class="panel-head-row" style="margin-bottom:0;">
+          <span class="hint-text">"Senin İçin Faydalı (1–10)" skoru <code>videoradar.profile.md</code> içindeki çalışma ortamı ve önceliklerine göre hesaplanır.</span>
+          <span class="mono-tag" id="profile-meta-info">Yükleniyor...</span>
+        </div>
+        <label for="profile-editor" class="sr-only">Profil Markdown içeriği</label>
+        <textarea id="profile-editor" class="textarea-input profile-textarea" rows="14" spellcheck="false"></textarea>
+        <div id="profile-scan-panel" class="profile-scan-box" hidden aria-live="polite"></div>
+        <div class="confirm-actions profile-actions-bar">
+          <div class="cmd-actions">
+            <button type="button" class="btn btn-secondary btn-sm" id="profile-scan-btn">Ortamı Tara</button>
+            <button type="button" class="btn btn-ghost btn-sm" id="profile-reload-btn">Yeniden Yükle</button>
+          </div>
+          <button type="button" class="btn btn-primary" id="profile-save-btn">Profili Kaydet</button>
+        </div>
+      </div>
+
+      <!-- Tab 2: Entegrasyonlar (Telegram + Bookmarklet + Tarayıcı Çerezi) -->
+      <div id="settings-pane-integrations" class="settings-pane integrations-stack" hidden>
+        <!-- 1. Telegram Bot -->
+        <section class="integration-card" aria-labelledby="int-tg-heading">
+          <div class="integration-head">
+            <div>
+              <h3 id="int-tg-heading">Telegram Botu (Telefondan Paylaş)</h3>
+              <p class="hint-text">Telefondan paylaştığın video/haber linklerini yerel analiz kuyruğuna alır ve bitince özet döner. Bilgiler yalnızca yerel <code>data/secrets.json</code> dosyasında tutulur.</p>
+            </div>
+            <span class="badge badge-neutral" id="tg-status-badge">Kapalı</span>
+          </div>
+
+          <div class="integration-form">
+            <label class="checkbox-label">
+              <input type="checkbox" id="tg-enabled" />
+              <span>Telegram Botunu Etkinleştir (sunucu açılışında otomatik başlar)</span>
+            </label>
+
+            <div class="field-grid-2">
+              <div class="field">
+                <label for="tg-bot-token">Bot Token</label>
+                <input
+                  type="password"
+                  id="tg-bot-token"
+                  autocomplete="off"
+                  spellcheck="false"
+                  placeholder="BotFather token (örn. 123456789:AAH...)"
+                />
+                <div class="integration-sub-row">
+                  <span class="hint-text" id="tg-token-hint">Token henüz ayarlı değil.</span>
+                  <button type="button" class="btn btn-ghost btn-sm" id="tg-clear-token-btn" hidden>Tokeni Temizle</button>
+                </div>
+              </div>
+
+              <div class="field">
+                <label for="tg-allowed-chat-id">İzinli Chat ID (Güvenlik Kilidi)</label>
+                <input
+                  type="text"
+                  id="tg-allowed-chat-id"
+                  autocomplete="off"
+                  spellcheck="false"
+                  placeholder="Örn. 123456789"
+                />
+                <span class="hint-text">Boşken bota <code>/start</code> yazarsan yalnızca Chat ID numaranı yanıtlar; analiz başlatmaz.</span>
+              </div>
+            </div>
+
+            <div class="inline-alert" id="tg-error-box" hidden style="margin-top:0;"></div>
+
+            <div class="integration-actions">
+              <button type="button" class="btn btn-primary btn-sm" id="tg-save-btn">Telegram Ayarlarını Kaydet</button>
+            </div>
+          </div>
+        </section>
+
+        <!-- 2. PC Bookmarklet -->
+        <section class="integration-card" aria-labelledby="int-bm-heading">
+          <div class="integration-head">
+            <div>
+              <h3 id="int-bm-heading">PC Tek Tık Kısayol (Bookmarklet)</h3>
+              <p class="hint-text">Instagram, YouTube ve X'in CSP politikalarına takılmadan yerel <code>/quick-add</code> penceresiyle bulunduğun sayfayı tek tıkla kuyruğa ekler.</p>
+            </div>
+            <span class="badge badge-source">CSP Uyumlu</span>
+          </div>
+
+          <div class="bookmarklet-row">
+            <a
+              id="bookmarklet-drag-link"
+              class="btn btn-secondary btn-sm bookmarklet-pill"
+              href="javascript:window.open('http://localhost:3050/quick-add?url='+encodeURIComponent(location.href),'videoradar_add','width=420,height=240')"
+              draggable="true"
+            >Radar'a At</a>
+            <button type="button" class="btn btn-ghost btn-sm" id="bookmarklet-copy-btn">Kodu Kopyala</button>
+            <span class="hint-text">Butonu tarayıcı yer imi çubuğuna sürükleyip bırakın.</span>
+          </div>
+          <code class="bookmarklet-code" id="bookmarklet-code-preview">javascript:window.open('http://localhost:3050/quick-add?url='+encodeURIComponent(location.href),'videoradar_add','width=420,height=240')</code>
+        </section>
+
+        <!-- 3. Browser Cookies -->
+        <section class="integration-card" aria-labelledby="int-ck-heading">
+          <div class="integration-head">
+            <div>
+              <h3 id="int-ck-heading">Tarayıcı Çerezi (Instagram / X Giriş Duvarı)</h3>
+              <p class="hint-text">Oturum gerektiren Instagram/X video ve kaydırmalı gönderileri için çerez kaynağı seçin.</p>
+            </div>
+            <span class="mono-tag" id="cookie-summary-badge">Kapalı</span>
+          </div>
+
+          <div class="integration-form">
+            <div class="segmented" role="radiogroup" aria-label="Çerez kaynağı">
+              <button type="button" class="seg-btn is-active" data-cookie-mode="none" aria-checked="true">Kapalı</button>
+              <button type="button" class="seg-btn" data-cookie-mode="browser" aria-checked="false">Tarayıcıdan Oku</button>
+              <button type="button" class="seg-btn" data-cookie-mode="file" aria-checked="false">Yerel cookies.txt</button>
+            </div>
+
+            <div id="cookie-browser-panel" class="cookie-subpanel" hidden>
+              <div class="field">
+                <label for="cookie-browser-select">Tarayıcı Seçimi (<code>--cookies-from-browser</code>)</label>
+                <select id="cookie-browser-select" class="select-input">
+                  <option value="brave">Brave</option>
+                  <option value="chrome">Chrome</option>
+                  <option value="edge">Edge</option>
+                  <option value="firefox">Firefox</option>
+                </select>
+              </div>
+              <span class="hint-text">Windows'ta tarayıcı açıkken DPAPI çerez kilidi oluşursa tarayıcıyı kapatın veya <strong>Yerel cookies.txt</strong> modunu seçin.</span>
+            </div>
+
+            <div id="cookie-file-panel" class="cookie-subpanel" hidden>
+              <div class="integration-sub-row">
+                <span class="mono-tag" id="cookie-file-status">data/cookies.txt henüz yüklenmedi</span>
+                <div class="cmd-actions">
+                  <input type="file" id="cookie-file-input" accept=".txt" hidden />
+                  <button type="button" class="btn btn-secondary btn-sm" id="cookie-file-pick-btn">Dosya Seç (.txt)</button>
+                  <button type="button" class="btn btn-ghost btn-sm" id="cookie-file-delete-btn" hidden>Sil</button>
+                </div>
+              </div>
+              <label for="cookie-file-textarea" class="sr-only">Netscape cookies.txt içeriği</label>
+              <textarea
+                id="cookie-file-textarea"
+                class="textarea-input cookie-textarea"
+                rows="4"
+                spellcheck="false"
+                placeholder="Netscape cookies.txt dosyasını seçin veya içeriğini buraya yapıştırın (Instagram slayt Playwright yedeği de bu çerezleri kullanır)..."
+              ></textarea>
+            </div>
+
+            <div class="inline-alert" id="cookie-error-box" hidden style="margin-top:0;"></div>
+
+            <div class="integration-actions">
+              <button type="button" class="btn btn-primary btn-sm" id="cookie-save-btn">Çerez Ayarlarını Kaydet</button>
+            </div>
+          </div>
+        </section>
+      </div>
+
+      <!-- Tab 3: Bakım & Yedek (Sistem Sağlığı + Sessiz Başlatma + Temiz Yedek & MD) -->
+      <div id="settings-pane-maintenance" class="settings-pane integrations-stack" hidden>
+        <!-- 1. Sistem Sağlığı -->
+        <section class="integration-card" aria-labelledby="maint-health-heading">
+          <div class="integration-head">
+            <div>
+              <h3 id="maint-health-heading">Sistem Sağlığı</h3>
+              <p class="hint-text">Yerel araç sürümleri, disk kullanımı ve çerez tazeliği özeti.</p>
+            </div>
+            <div class="cmd-actions">
+              <button type="button" class="btn btn-secondary btn-sm" id="maint-update-ytdlp-btn">yt-dlp Güncelle</button>
+              <button type="button" class="btn btn-ghost btn-sm" id="maint-refresh-btn">Yenile</button>
+            </div>
+          </div>
+
+          <div class="health-grid" id="maint-health-grid">
+            <div class="health-item">
+              <span class="health-label">yt-dlp</span>
+              <strong class="health-value" id="health-ytdlp">Kontrol ediliyor...</strong>
+            </div>
+            <div class="health-item">
+              <span class="health-label">gallery-dl / uvx</span>
+              <strong class="health-value" id="health-gallerydl">Kontrol ediliyor...</strong>
+            </div>
+            <div class="health-item">
+              <span class="health-label">ffmpeg</span>
+              <strong class="health-value" id="health-ffmpeg">Kontrol ediliyor...</strong>
+            </div>
+            <div class="health-item">
+              <span class="health-label">Transkript Motoru (ASR)</span>
+              <strong class="health-value" id="settings-asr-meta">Yükleniyor...</strong>
+            </div>
+            <div class="health-item">
+              <span class="health-label">Arşiv &amp; Disk (data/)</span>
+              <strong class="health-value" id="health-storage">Hesaplanıyor...</strong>
+              <span class="health-sub" id="health-storage-detail"></span>
+            </div>
+            <div class="health-item health-item-wide">
+              <span class="health-label">Çerez Tazeliği (data/cookies.txt)</span>
+              <strong class="health-value" id="health-cookies">Kontrol ediliyor...</strong>
+              <span class="health-sub" id="health-cookies-warn" hidden></span>
+            </div>
+          </div>
+
+          <div class="maint-feedback" id="maint-ytdlp-result" hidden aria-live="polite"></div>
+        </section>
+
+        <!-- 2. Windows Açılışında Sessiz Başlatma -->
+        <section class="integration-card" aria-labelledby="maint-startup-heading">
+          <div class="integration-head">
+            <div>
+              <h3 id="maint-startup-heading">Windows Açılışında Sessiz Başlatma</h3>
+              <p class="hint-text">Oturum açıldığında siyah terminal penceresi olmadan arka planda <strong>Derin Doğrulama</strong> modunda başlatır (yönetici izni gerekmez; <code>HKCU\...\Run</code> · log: <code>data/logs/server.log</code>).</p>
+            </div>
+            <span class="badge badge-neutral" id="maint-startup-badge">Kontrol ediliyor...</span>
+          </div>
+
+          <label class="checkbox-label">
+            <input type="checkbox" id="maint-startup-toggle" />
+            <span>Windows Açılışında Sessiz Başlat</span>
+          </label>
+        </section>
+
+        <!-- 3. Temiz ZIP Yedek & Markdown Bilgi Bankası -->
+        <section class="integration-card" aria-labelledby="maint-export-heading">
+          <div class="integration-head">
+            <div>
+              <h3 id="maint-export-heading">Yedekleme &amp; Bilgi Bankası Dışa Aktarım</h3>
+              <p class="hint-text">Temiz ZIP yalnızca raporları, kişisel notları, profili ve yapılandırmayı içerir; <code>secrets.json</code>, <code>cookies.txt</code>, <code>inbox/</code> ve <code>logs/</code> asla eklenmez.</p>
+            </div>
+            <span class="badge badge-source">Taşınabilir</span>
+          </div>
+
+          <div class="maint-export-row">
+            <a
+              class="btn btn-primary btn-sm"
+              id="maint-export-zip-btn"
+              href="/api/export/backup.zip"
+              download
+            >Temiz ZIP Yedek İndir (Token/Çerez Hariç)</a>
+
+            <div class="maint-md-group">
+              <label for="maint-md-min-useful" class="sr-only">Markdown minimum fayda eşiği</label>
+              <select id="maint-md-min-useful" class="select-input select-sm" aria-label="Markdown minimum fayda eşiği">
+                <option value="6" selected>Fayda 6+</option>
+                <option value="7">Fayda 7+</option>
+                <option value="0">Tümü (0+)</option>
+              </select>
+              <a
+                class="btn btn-secondary btn-sm"
+                id="maint-export-md-btn"
+                href="/api/export/markdown?minUsefulness=6"
+                download
+              >Markdown Bilgi Bankası İndir</a>
+            </div>
+          </div>
+        </section>
+      </div>
+    </div>
+  </dialog>
+
+  <!-- Lightbox dialog for keyframes & contact sheet -->
+  <dialog id="media-dialog" class="media-dialog" aria-label="Görsel önizleme">
+    <div class="dialog-bar">
+      <span id="dialog-caption" class="mono-tag"></span>
+      <div class="dialog-controls">
+        <button type="button" class="btn btn-ghost btn-sm" id="dialog-prev">Önceki</button>
+        <button type="button" class="btn btn-ghost btn-sm" id="dialog-next">Sonraki</button>
+        <button type="button" class="btn btn-secondary btn-sm" id="dialog-close">Kapat (Esc)</button>
+      </div>
+    </div>
+    <div class="dialog-body">
+      <img id="dialog-img" alt="Görsel önizlemesi" />
+    </div>
+  </dialog>
+
+  <!-- Single Report Delete Confirmation Dialog -->
+  <dialog id="confirm-delete-dialog" class="media-dialog confirm-dialog delete-confirm-dialog" aria-labelledby="confirm-delete-title">
+    <div class="dialog-bar">
+      <strong id="confirm-delete-title">Raporu Kalıcı Sil</strong>
+      <button type="button" class="btn btn-ghost btn-sm" id="confirm-delete-close">Kapat</button>
+    </div>
+    <div class="confirm-body">
+      <p id="confirm-delete-message" class="delete-confirm-text"></p>
+      <p class="hint-text" style="margin:0;">Rapor dosyaları ve ilgili yerel içerik klasörü diskten kalıcı olarak silinir. Kişisel notların (<code>data/user-notes.json</code>) korunur.</p>
+      <div class="confirm-actions">
+        <button type="button" class="btn btn-secondary" id="confirm-delete-cancel">Vazgeç</button>
+        <button type="button" class="btn btn-danger" id="confirm-delete-submit">Kalıcı Olarak Sil</button>
+      </div>
+    </div>
+  </dialog>
+
+  <!-- Bulk Cleanup Preview Dialog -->
+  <dialog id="bulk-cleanup-dialog" class="media-dialog confirm-dialog bulk-cleanup-dialog" aria-labelledby="bulk-cleanup-title">
+    <div class="dialog-bar">
+      <div>
+        <strong id="bulk-cleanup-title">Toplu Temizlik</strong>
+        <span class="hint-text" style="margin-left:8px;">Önizle, seçimi düzenle ve yalnızca onayladıklarını sil</span>
+      </div>
+      <button type="button" class="btn btn-ghost btn-sm" id="bulk-cleanup-close">Kapat (Esc)</button>
+    </div>
+    <div class="confirm-body bulk-cleanup-body">
+      <div class="cleanup-presets" id="cleanup-presets" role="group" aria-label="Hızlı temizlik kuralları">
+        <button type="button" class="pill-btn is-active" data-cleanup-rule="low_usefulness">Fayda &lt;= 5 olanlar</button>
+        <button type="button" class="pill-btn" data-cleanup-rule="rejected">İşe Yaramadı işaretliler</button>
+        <button type="button" class="pill-btn" data-cleanup-rule="info_only">Sadece Bilgi / Kurulamaz (info_only)</button>
+        <button type="button" class="pill-btn" data-cleanup-rule="old_low">30 günden eski düşük puanlılar</button>
+      </div>
+
+      <div class="cleanup-list-toolbar">
+        <span class="mono-tag" id="cleanup-match-summary">0 kayıt eşleşti</span>
+        <div class="cmd-actions">
+          <button type="button" class="btn btn-ghost btn-sm" id="cleanup-select-all">Tümünü Seç</button>
+          <button type="button" class="btn btn-ghost btn-sm" id="cleanup-select-none">Seçimi Kaldır</button>
+        </div>
+      </div>
+
+      <div class="cleanup-preview-list" id="cleanup-preview-list"></div>
+
+      <div class="inline-alert" id="bulk-cleanup-error" role="alert" hidden style="margin:0;"></div>
+
+      <div class="cleanup-footer" id="cleanup-footer-primary">
+        <span class="hint-text" id="cleanup-selected-summary">0 rapor seçili (kişisel notların korunur)</span>
+        <button type="button" class="btn btn-danger" id="bulk-cleanup-trigger-btn" disabled>Seçilen 0 Raporu Kalıcı Sil</button>
+      </div>
+
+      <div class="cleanup-footer cleanup-second-confirm" id="cleanup-footer-confirm" hidden>
+        <span class="cleanup-confirm-warn" id="cleanup-confirm-warn-text"></span>
+        <div class="cmd-actions">
+          <button type="button" class="btn btn-secondary btn-sm" id="bulk-cleanup-cancel-confirm">Vazgeç</button>
+          <button type="button" class="btn btn-danger btn-sm" id="bulk-cleanup-execute-btn">Evet, Kalıcı Sil</button>
+        </div>
+      </div>
+    </div>
+  </dialog>
+
+  <!-- Slide-over Library AI Chat Panel (Persistent Multi-turn Assistant) -->
+  <div class="library-chat-backdrop m-backdrop" id="library-chat-backdrop" aria-hidden="true"></div>
+  <aside
+    class="library-chat-drawer m-drawer m-drawer--compact"
+    id="library-chat-drawer"
+    role="dialog"
+    aria-modal="true"
+    aria-labelledby="library-chat-title"
+    aria-hidden="true"
+    inert
+  >
+    <div class="library-chat-head">
+      <div class="library-chat-head-top">
+        <div class="library-chat-title-wrap">
+          <h2 id="library-chat-title">Kütüphane Sohbeti</h2>
+          <p class="library-chat-sub" id="library-chat-session-meta">Arşiv hafızası aktif</p>
+        </div>
+        <button type="button" class="btn btn-secondary btn-sm m-btn m-focus-ring" id="library-chat-close-btn">Kapat</button>
+      </div>
+
+      <div class="library-chat-head-toolbar">
+        <div class="chat-history-menu" id="library-chat-history-wrap">
+          <button
+            type="button"
+            class="btn btn-secondary btn-sm chat-toolbar-btn m-btn m-focus-ring"
+            id="library-chat-history-btn"
+            aria-haspopup="menu"
+            aria-expanded="false"
+            aria-controls="library-chat-history-dropdown"
+          >
+            <svg class="ui-icon" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 12a9 9 0 1 0 9-9 9.75 9.75 0 0 0-6.74 2.74L3 8"/><path d="M3 3v5h5"/><path d="M12 7v5l4 2"/></svg>
+            <span id="library-chat-history-label">Geçmiş</span>
+            <svg class="ui-icon" width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m6 9 6 6 6-6"/></svg>
+          </button>
+          <div class="chat-history-dropdown m-popover" id="library-chat-history-dropdown" role="menu"></div>
+        </div>
+
+        <button type="button" class="btn btn-secondary btn-sm chat-toolbar-btn m-btn m-focus-ring" id="library-chat-new-btn">
+          <svg class="ui-icon" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 5v14"/><path d="M5 12h14"/></svg>
+          <span>Yeni Sohbet</span>
+        </button>
+
+        <button type="button" class="btn btn-ghost btn-sm chat-toolbar-btn m-btn m-focus-ring" id="library-chat-clear-btn">
+          <span>Temizle</span>
+        </button>
+      </div>
+    </div>
+
+    <div class="library-chat-filters" id="library-chat-filters" role="radiogroup" aria-label="Sohbet kapsamı">
+      <span class="chat-filter-label">Kapsam:</span>
+      <button
+        type="button"
+        class="chat-scope-chip m-focus-ring is-active"
+        role="radio"
+        data-chat-scope="all"
+        aria-checked="true"
+      >Tüm Arşiv</button>
+      <button
+        type="button"
+        class="chat-scope-chip m-focus-ring"
+        role="radio"
+        data-chat-scope="installed"
+        aria-checked="false"
+      >Sadece Kurulu</button>
+      <button
+        type="button"
+        class="chat-scope-chip m-focus-ring"
+        role="radio"
+        data-chat-scope="uninstalled"
+        aria-checked="false"
+      >Kurulmamış</button>
+      <button
+        type="button"
+        class="chat-scope-chip m-focus-ring"
+        role="radio"
+        data-chat-scope="active_filter"
+        aria-checked="false"
+      >Aktif Filtre</button>
+    </div>
+
+    <div class="library-chat-quick-chips" id="library-chat-quick-chips" role="group" aria-label="Hazır sorular">
+      <button type="button" class="chat-quick-chip m-focus-ring" data-chat-quick="Kurulu araçlarımdan manuel kullanacaklarımı listele">Kurulu araçlarımdan manuel kullanacaklarımı listele</button>
+      <button type="button" class="chat-quick-chip m-focus-ring" data-chat-quick="Kurulu olanlarla çakışan araç var mı?">Kurulu olanlarla çakışan araç var mı?</button>
+      <button type="button" class="chat-quick-chip m-focus-ring" data-chat-quick="Aynı işi yapan en iyi araçları kıyasla">Aynı işi yapan en iyi araçları kıyasla</button>
+      <button type="button" class="chat-quick-chip m-focus-ring" data-chat-quick="Kurulmamış 7+ faydalı en kritik 5 aracı önceliklendir">Kurulmamış 7+ faydalı en kritik 5 aracı önceliklendir</button>
+    </div>
+
+    <div class="library-chat-messages" id="library-chat-messages" aria-live="polite"></div>
+
+    <div class="library-chat-loading" id="library-chat-loading" hidden aria-live="polite">
+      <span class="chat-spinner" aria-hidden="true"></span>
+      <span>Kütüphanen taranıyor...</span>
+    </div>
+
+    <div class="inline-alert library-chat-error" id="library-chat-error" role="alert" hidden></div>
+
+    <div class="chat-context-strip" id="library-chat-context-bar" hidden>
+      <span class="chat-context-pill">
+        <span class="chat-context-dot" aria-hidden="true"></span>
+        <span class="chat-context-label">İncelenen:</span>
+        <strong class="chat-context-name" id="library-chat-context-name"></strong>
+      </span>
+      <button
+        type="button"
+        class="chat-context-dismiss m-focus-ring"
+        id="library-chat-context-dismiss"
+        title="Bu soru için seçili araç bağlamını çıkar"
+        aria-label="Seçili araç bağlamını çıkar"
+      >×</button>
+    </div>
+
+    <form class="library-chat-form" id="library-chat-form">
+      <label for="library-chat-input" class="sr-only">Arşivindeki araçlar hakkında sor</label>
+      <input
+        type="text"
+        id="library-chat-input"
+        class="library-chat-input"
+        maxlength="1500"
+        autocomplete="off"
+        placeholder="Arşivindeki araçları sor, kıyasla veya takip sorusu yaz..."
+      />
+      <button type="submit" class="btn btn-primary btn-sm m-btn m-focus-ring" id="library-chat-send-btn">Gönder</button>
+    </form>
+  </aside>
+
+  <div class="toast-region" id="toast-region" aria-live="polite"></div>
+
+  <script type="module" src="/app.js"></script>
+</body>
+</html>

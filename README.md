@@ -1,5 +1,7 @@
 # VideoRadar
 
+[![CI](https://github.com/Mert-Akbulut/VideoRadar/actions/workflows/ci.yml/badge.svg)](https://github.com/Mert-Akbulut/VideoRadar/actions/workflows/ci.yml)
+
 **VideoRadar**, video, Instagram kaydırmalı gönderi (slayt), haber/makale ve metin/görsel içeriklerini tamamen yerel olarak ön işleyen, transkript ile kilit karelerini çıkaran ve canlı doğrulama raporlarına dönüştüren modüler bir yerel analiz stüdyosudur.
 
 <!-- ![VideoRadar](docs/preview.png) -->
@@ -201,3 +203,7 @@ Instagram'da oturum duvarı veya çoklu slayt (carousel) kısıtı görüldüğ�
 - Web Paneli → **Ayarlar → Entegrasyonlar** üzerinden Netscape biçimindeki `cookies.txt` dosyasını yükleyebilirsiniz (dosya yalnızca yerel `data/cookies.txt` yoluna kaydedilir ve `.gitignore` ile dışlanır).
 - Windows'ta tarayıcı çerez veritabanı kilitli olabileceği için doğrudan tarayıcı profilinden okumak yerine dışa aktarılmış `cookies.txt` dosyası kullanmanız önerilir.
 - **Bakım & Yedek** sekmesi çerez dosyasının yaşını takip eder ve 21 günü aşan çerezler için yenileme uyarısı gösterir.
+
+## Lisans
+
+Bu proje [MIT Lisansı](LICENSE) altında lisanslanmıştır.

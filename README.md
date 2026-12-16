@@ -178,6 +178,7 @@ VideoRadar/
 │   ├── config.test.mjs                   # .env yükleyici ve yapılandırma öncelik testleri
 │   ├── cookies.test.mjs                  # Çerez doğrulama, maskeleme ve secrets testleri
 │   ├── library-chat.test.mjs             # Kütüphane katalog, kapsam ve yanıt temizleme testleri
+│   ├── server.test.mjs                   # HTTP statik, API, güvenlik ve SSE entegrasyon testleri
 │   ├── subtitles.test.mjs                # Altyazı ayrıştırma ve kayan tekrar temizleme testleri
 │   └── url-safety.test.mjs               # SSRF / güvenli HTTP yönlendirme birim testleri
 ├── web/

@@ -107,16 +107,18 @@ Otomatik Yönlendirme:
   - .png/.jpg/.webp veya --image / --text   -> Metin / Ekran Görüntüsü hattı
 
 Seçenekler:
-  --type <video|article|text|image>   Kaynak türünü elle zorla
-  --video-id <id>                     Özel klasör kimliği
-  --title <metin>                     Manuel metin/görsel başlığı
-  --text <metin>                      Doğrudan metin içeriği
-  --text-file <dosya>                 Metin dosyası yolu (.txt/.md)
-  --image <dosya>                     Görsel/ekran görüntüsü yolu (tekrarlanabilir)
-  --source-url <url>                  Opsiyonel kaynak bağlantısı
-  --no-subs                           Video altyazısını atla, yerel Whisper kullan
-  --no-gpu                            Whisper'ı CPU modunda çalıştır
-  --no-playwright                     Makale için Playwright yedeğini kapat
+  --type <video|carousel|article|text|image>  Kaynak türünü elle zorla
+  --video-id <id>                             Özel klasör kimliği
+  --title <metin>                             Manuel metin/görsel başlığı
+  --text <metin>                              Doğrudan metin içeriği
+  --text-file <dosya>                         Metin dosyası yolu (.txt/.md)
+  --image <dosya>                             Görsel/ekran görüntüsü yolu (tekrarlanabilir)
+  --source-url <url>                          Opsiyonel kaynak bağlantısı
+  --provider <ad>                             ASR sağlayıcısı (ffmpeg-whisper | openai-compatible)
+  --language <kod>                            Transkript dil kodu (auto, tr, en vb.)
+  --no-subs                                   Video altyazısını atla, yerel Whisper kullan
+  --no-gpu                                    Whisper'ı CPU modunda çalıştır
+  --no-playwright                             Makale için Playwright yedeğini kapat
 `);
 }
 

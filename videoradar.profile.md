@@ -1,6 +1,6 @@
 # VideoRadar Kişisel Değerlendirme Profili (`videoradar.profile.md`)
 
-Bu dosya, VideoRadar analizlerinin **"Senin İçin Faydalı (1–10)"** skorunu hesaplarken baz aldığı kişisel bağlamını tanımlar. İstediğin zaman bu dosyayı doğrudan veya Web Paneli → **Profilim** sekmesinden güncelleyebilirsin.
+Bu dosya, VideoRadar analizlerinin **"Senin İçin Faydalı (1–10)"** skorunu hesaplarken baz aldığı kişisel bağlamını tanımlar. İstediğin zaman bu dosyayı doğrudan veya Web Paneli → **Profil** sekmesinden güncelleyebilirsin.
 
 ---
 

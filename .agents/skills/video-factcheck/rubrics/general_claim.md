@@ -1,6 +1,6 @@
 # Uzman Rubriği: Genel Bilgi, Haber, Tarih ve Pratik İpuçları (`general_claim`)
 
-Bu rubrik yukarıdaki 4 uzman alanına girmeyen haberler, tarihi/kültürel bilgiler, viral istatistikler, günlük pratik ipuçları (life hack) ve genel iddialar için uygulanır.
+Bu rubrik diğer çekirdek rubriklere (`tech_ai`, `news_media`) girmeyen haberler, tarihi/kültürel bilgiler, viral istatistikler, günlük pratik ipuçları (life hack) ve genel iddialar için uygulanır.
 
 ## 1. Canlı Doğrulama Kontrol Listesi
 Canlı kaynaklardan (`search_web`, `fetch`) şunları doğrula:

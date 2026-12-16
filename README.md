@@ -4,20 +4,18 @@
 
 **VideoRadar**, video, Instagram kaydırmalı gönderi (slayt), haber/makale ve metin/görsel içeriklerini tamamen yerel olarak ön işleyen, transkript ile kilit karelerini çıkaran ve canlı doğrulama raporlarına dönüştüren modüler bir yerel analiz stüdyosudur.
 
-<!-- ![VideoRadar](docs/preview.png) -->
-
 ## Öne Çıkan Özellikler
 
 - **Çoklu Kaynak Ön İşleme:** YouTube, Instagram (video/Reels ve çoklu slayt), TikTok, X/Twitter, Vimeo, Twitch, Dailymotion bağlantıları; yerel video dosyaları (`.mp4`, `.mov`, `.mkv`, `.webm`, `.m4v`, `.avi`); haber/blog/makale URL'leri (`@mozilla/readability` + `linkedom` + `playwright-core` yedeği) ve doğrudan metin/görsel girdileri.
 - **4 Aşamalı Canlı İşlem Hattı:**
   1. **İndirme:** `yt-dlp` (video/metadata/altyazı), `gallery-dl` / `uvx` (Instagram slayt) veya makale çıkarıcı.
   2. **Transkript:** Öncelikle mevcut altyazılar (`tr`, `en`); bulunamazsa yerel `ffmpeg-whisper` (`whisper.cpp`) veya opsiyonel OpenAI-uyumlu ASR sağlayıcısı.
-  3. **Kilit Kareler:** `ffmpeg` ile sahne değişimi tabanlı kare çıkarımı ve 4×4 iletişim sayfası (`contact_sheet.jpg`) üretimi; işlem bitiminde ham medya dosyaları otomatik temizlenir.
+  3. **Kilit Kareler:** `ffmpeg` ile sahne değişimi tabanlı kare çıkarımı ve iletişim sayfası (`contact_sheet.jpg`) üretimi (`videoradar.config.json` varsayılanı: uzun videoda en fazla 12 kare / 4×3, kısa videoda en fazla 8 kare / 4×2; yapılandırılabilir üst sınır 16 kare / 4×4); işlem bitiminde ham medya dosyaları otomatik temizlenir.
   4. **Canlı Doğrulama:** `.agents/skills/video-factcheck` becerisi, 3 alan rubriği (`tech_ai`, `news_media`, `general_claim`) ve `videoradar.profile.md` kişisel bağlamıyla çift skorlu (**Gerçeklik** + **Senin İçin Faydalı**) JSON ve Markdown raporları.
 - **Yerel Web Stüdyosu:** `http://127.0.0.1:3050` üzerinde SSE destekli canlı işlem şeridi, arşiv/kanal görünümü, yer imi aracı (`/quick-add`), kişisel profil düzenleyici ve tek tıkla tekrar deneme.
 - **Kütüphane Sohbeti ve Dışa Aktarım:** Biriken rapor ve araç kataloğu üzerinde oturumlu soru-cevap, kişisel durum etiketleme (`Bakacağım`, `Kurulu`, `İşe Yaramadı`) ve Markdown bilgi bankası dışa aktarımı.
 - **Telegram Botu (Opsiyonel):** Uzaktan bağlantı gönderme, analiz sonucu bildirimi alma ve kütüphane sorgulama (`data/secrets.json` üzerinden yerel yapılandırma).
-- **Bakım ve Sistem Sağlığı:** `yt-dlp`, `gallery-dl`/`uvx`, `ffmpeg`, ASR motoru ve `data/cookies.txt` tazelik denetimi (21 gün sınırı), panelden `yt-dlp` güncelleme, temiz ZIP yedeği ve Windows başlangıç kısayolu yönetimi.
+- **Bakım ve Sistem Sağlığı:** `yt-dlp`, `gallery-dl`/`uvx`, `ffmpeg`, ASR motoru ve `data/cookies.txt` tazelik denetimi (21 gün sınırı), panelden `yt-dlp` güncelleme, temiz ZIP yedeği ve Windows Kayıt Defteri (`HKCU\...\Run`) başlangıç kaydı yönetimi.
 
 ## Mimari Akış
 
@@ -27,7 +25,7 @@
                           ▼
          scripts/extract.mjs (Kaynak Yönlendirici)
           ├── Video/Reels ──► yt-dlp ──► Altyazı / ASR (ffmpeg-whisper | OpenAI-uyumlu)
-          │                              ──► Kilit Kareler + 4x4 Contact Sheet (ffmpeg)
+          │                              ──► Kilit Kareler + Contact Sheet (ffmpeg: 4×3 / 4×2, maks. 4×4)
           ├── IG Slayt    ──► gallery-dl (veya uvx) ──► Slayt Kareleri + Contact Sheet
           ├── Makale      ──► Readability + LinkeDOM (gerekirse Playwright yedeği)
           └── Metin/Görsel──► Doğrudan paketleme
@@ -105,7 +103,7 @@ node scripts/startup-windows.mjs uninstall
 
 ## Ortam Değişkenleri
 
-Tüm değişkenler opsiyoneldir; tanımlanmazsa `videoradar.config.json` ve sunucu varsayılanları kullanılır:
+Tüm değişkenler opsiyoneldir; şablon için [.env.example](.env.example) dosyasını proje köküne `.env` olarak kopyalayabilirsiniz. Proje kökündeki `.env` dosyası başlangıçta (varsa) mevcut kabuk ortam değişkenlerini ezmeden otomatik olarak yüklenir; tanımlanmayan değerler için `videoradar.config.json` ve sunucu varsayılanları kullanılır:
 
 | Değişken | Varsayılan | Açıklama |
 | --- | --- | --- |
@@ -115,7 +113,7 @@ Tüm değişkenler opsiyoneldir; tanımlanmazsa `videoradar.config.json` ve sunu
 | `VIDEORADAR_SILENT` | `false` | `1` veya `true` ise logları `data/logs/server.log` dosyasına yönlendirir |
 | `VIDEORADAR_AGY_TIMEOUT_SEC` | `300` | Canlı doğrulama görevi zaman aşımı (saniye) |
 | `VIDEORADAR_ASR_PROVIDER` | `ffmpeg-whisper` | ASR sağlayıcısı (`ffmpeg-whisper` veya `openai-compatible`) |
-| `VIDEORADAR_ASR_MODEL` | `ggml-large-v3-turbo-q5_0.bin` | Kullanılacak ASR model adı |
+| `VIDEORADAR_ASR_MODEL` | `ggml-large-v3-turbo-q5_0.bin` | Kullanılacak ASR model adı (yerel `ffmpeg-whisper` ve `openai-compatible` için) |
 | `VIDEORADAR_ASR_LANGUAGE` | `auto` | Transkript dil kodu (`auto`, `tr`, `en` vb.) |
 | `VIDEORADAR_USE_GPU` | `true` | Yerel Whisper GPU hızlandırması (`false` / `0` ile CPU modu) |
 | `VIDEORADAR_ASR_BASE_URL` | `https://api.groq.com/openai/v1/audio/transcriptions` | OpenAI-uyumlu ASR uç noktası |
@@ -147,19 +145,22 @@ VideoRadar/
 │               ├── general_claim.md      # Genel iddia doğrulama rubriği
 │               ├── news_media.md         # Haber / medya doğrulama rubriği
 │               └── tech_ai.md            # Teknoloji / AI doğrulama rubriği
+├── .github/
+│   └── workflows/
+│       └── ci.yml                        # GitHub Actions sözdizimi ve birim test CI akışı
 ├── models/
 │   └── .gitkeep                          # Yerel Whisper model klasörü
 ├── scripts/
 │   ├── extract.mjs                       # Çoklu kaynak ön işleme yönlendiricisi
 │   ├── extract-video.mjs                 # Video indirme, ASR ve kilit kare hattı
-│   ├── startup-windows.mjs               # Windows açılışta başlatma yöneticisi
+│   ├── startup-windows.mjs               # Windows Kayıt Defteri (HKCU\...\Run) başlangıç yöneticisi
 │   └── lib/
 │       ├── article.mjs                   # Readability + Playwright makale çıkarıcı
-│       ├── config.mjs                    # Yapılandırma ve env birleştirici
+│       ├── config.mjs                    # Yapılandırma, .env yükleyici ve env birleştirici
 │       ├── cookies.mjs                   # Netscape çerez ve secrets yönetimi
 │       ├── exec.mjs                      # Güvenli alt süreç çalıştırıcı
 │       ├── instagram-carousel.mjs        # Instagram çoklu slayt çıkarıcı
-│       ├── keyframes.mjs                 # Sahne değişimi ve 4x4 contact sheet
+│       ├── keyframes.mjs                 # Sahne değişimi ve iletişim sayfası (contact sheet)
 │       ├── library-chat.mjs              # Kütüphane soru-cevap ve durum yardımcıları
 │       ├── maintenance.mjs               # Sistem sağlığı, yt-dlp güncelleme, yedek/dışa aktarım
 │       ├── media.mjs                     # yt-dlp/ffprobe medya edinimi ve hata sınıflandırma
@@ -167,19 +168,28 @@ VideoRadar/
 │       ├── subtitles.mjs                 # Altyazı ayrıştırıcı ve zaman damgası biçimleyici
 │       ├── telegram-bot.mjs              # Opsiyonel Telegram bot denetleyicisi
 │       ├── text-image.mjs                # Doğrudan metin ve görsel paketleyici
+│       ├── url-safety.mjs                # SSRF, özel IP ve güvenli yönlendirme doğrulayıcı
 │       └── asr/
 │           ├── index.mjs                 # ASR sağlayıcı kaydı ve seçimi
 │           └── providers/
 │               ├── ffmpeg-whisper.mjs    # Yerel ffmpeg/whisper.cpp sağlayıcısı
 │               └── openai-compatible.mjs # OpenAI-uyumlu bulut ASR sağlayıcısı
+├── tests/
+│   ├── config.test.mjs                   # .env yükleyici ve yapılandırma öncelik testleri
+│   ├── cookies.test.mjs                  # Çerez doğrulama, maskeleme ve secrets testleri
+│   ├── library-chat.test.mjs             # Kütüphane katalog, kapsam ve yanıt temizleme testleri
+│   ├── subtitles.test.mjs                # Altyazı ayrıştırma ve kayan tekrar temizleme testleri
+│   └── url-safety.test.mjs               # SSRF / güvenli HTTP yönlendirme birim testleri
 ├── web/
 │   ├── server.mjs                        # Yerel HTTP/SSE API ve stüdyo sunucusu
 │   └── public/
 │       ├── index.html                    # Web stüdyosu arayüzü
 │       ├── app.js                        # İstemci mantığı ve canlı akış
 │       └── styles.css                    # Arayüz stilleri
+├── .env.example                          # Opsiyonel ortam değişkenleri şablonu
 ├── .gitignore
 ├── extract.cmd                           # Windows CLI kısayol betiği
+├── LICENSE                               # MIT lisansı
 ├── package.json
 ├── package-lock.json
 ├── README.md

@@ -63,16 +63,28 @@ const PUBLIC_DIR = path.join(__dirname, 'public');
 
 const config = loadConfig();
 const ROOT_DIR = config.resolvedPaths.rootDir;
-const INBOX_DIR = config.resolvedPaths.inboxDir;
-const REPORTS_DIR = config.resolvedPaths.reportsDir;
+const DATA_ROOT_DIR = process.env.VIDEORADAR_DATA_ROOT
+  ? path.resolve(process.env.VIDEORADAR_DATA_ROOT)
+  : ROOT_DIR;
+const INBOX_DIR =
+  DATA_ROOT_DIR === ROOT_DIR
+    ? config.resolvedPaths.inboxDir
+    : path.join(DATA_ROOT_DIR, 'data', 'inbox');
+const REPORTS_DIR =
+  DATA_ROOT_DIR === ROOT_DIR
+    ? config.resolvedPaths.reportsDir
+    : path.join(DATA_ROOT_DIR, 'data', 'reports');
 const UPLOADS_DIR = path.join(INBOX_DIR, '_uploads');
-const LOGS_DIR = path.join(ROOT_DIR, 'data', 'logs');
+const LOGS_DIR = path.join(DATA_ROOT_DIR, 'data', 'logs');
 const SERVER_LOG_PATH = path.join(LOGS_DIR, 'server.log');
 const MAX_SERVER_LOG_BYTES = 2 * 1024 * 1024;
 const PROFILE_PATH = path.join(ROOT_DIR, 'videoradar.profile.md');
-const USER_NOTES_PATH = path.join(ROOT_DIR, 'data', 'user-notes.json');
-const LIBRARY_CHATS_PATH = path.join(ROOT_DIR, 'data', 'library-chats.json');
-const ANALYSIS_COUNTER_PATH = path.join(ROOT_DIR, 'data', 'analysis-counter.json');
+const USER_NOTES_PATH = path.join(DATA_ROOT_DIR, 'data', 'user-notes.json');
+const LIBRARY_CHATS_PATH = path.join(DATA_ROOT_DIR, 'data', 'library-chats.json');
+const ANALYSIS_COUNTER_PATH = path.join(DATA_ROOT_DIR, 'data', 'analysis-counter.json');
+const DISABLE_TELEGRAM =
+  process.env.VIDEORADAR_DISABLE_TELEGRAM === '1' ||
+  process.env.VIDEORADAR_DISABLE_TELEGRAM === 'true';
 
 fs.mkdirSync(INBOX_DIR, { recursive: true });
 fs.mkdirSync(REPORTS_DIR, { recursive: true });
@@ -115,7 +127,8 @@ function resolveAnalysisMode(rawMode) {
   return DEFAULT_ANALYSIS_MODE;
 }
 
-const PORT = Number(process.env.PORT || 3050);
+const PORT =
+  process.env.PORT !== undefined && process.env.PORT !== '' ? Number(process.env.PORT) : 3050;
 const HOST = process.env.HOST || '127.0.0.1';
 const AGY_TIMEOUT_SECONDS = Number(process.env.VIDEORADAR_AGY_TIMEOUT_SEC || 300);
 
@@ -637,7 +650,7 @@ function readJsonBody(req, maxBytes = 1024 * 128) {
     req.on('data', (chunk) => {
       total += chunk.length;
       if (total > maxBytes) {
-        reject(new Error('İstek gövdesi izin verilen sınırı aşıyor.'));
+        reject(Object.assign(new Error('İstek gövdesi izin verilen sınırı aşıyor.'), { statusCode: 413 }));
         req.destroy();
         return;
       }
@@ -648,7 +661,7 @@ function readJsonBody(req, maxBytes = 1024 * 128) {
         const raw = Buffer.concat(chunks).toString('utf8').trim();
         resolve(raw ? JSON.parse(raw) : {});
       } catch {
-        reject(new Error('Geçersiz JSON gövdesi.'));
+        reject(Object.assign(new Error('Geçersiz JSON gövdesi.'), { statusCode: 400 }));
       }
     });
     req.on('error', reject);
@@ -1723,8 +1736,8 @@ const telegramBot = new TelegramBotController({
 });
 
 function buildIntegrationsPayload() {
-  const secrets = readSecrets(ROOT_DIR);
-  const cookieSettings = getCookieSettings(ROOT_DIR, config);
+  const secrets = readSecrets(DATA_ROOT_DIR);
+  const cookieSettings = getCookieSettings(DATA_ROOT_DIR, config);
   const hasToken = Boolean(secrets.telegram.botToken);
   return {
     telegram: {
@@ -2404,12 +2417,12 @@ const server = http.createServer(async (req, res) => {
     // System Health (yt-dlp, gallery-dl/uvx, ffmpeg, disk usage, cookies age, Windows startup)
     if (req.method === 'GET' && pathname === '/api/system/health') {
       const health = await collectSystemHealth({
-        rootDir: ROOT_DIR,
+        rootDir: DATA_ROOT_DIR,
         config,
         reportsDir: REPORTS_DIR,
         inboxDir: INBOX_DIR,
         logsDir: LOGS_DIR,
-        cookiesFilePath: getCookiesFilePath(ROOT_DIR),
+        cookiesFilePath: getCookiesFilePath(DATA_ROOT_DIR),
       });
       return sendJson(res, 200, health);
     }
@@ -2872,9 +2885,12 @@ const server = http.createServer(async (req, res) => {
 
     sendJson(res, 404, { error: 'Uç nokta bulunamadı.' });
   } catch (err) {
-    console.error('[SERVER_ERROR]', err);
+    const status = Number.isInteger(err?.statusCode) ? err.statusCode : 500;
+    if (status >= 500) {
+      console.error('[SERVER_ERROR]', err);
+    }
     if (!res.headersSent) {
-      sendJson(res, 500, { error: err.message || 'Sunucu hatası.' });
+      sendJson(res, status, { error: err.message || 'Sunucu hatası.' });
     }
   }
 });
@@ -2977,22 +2993,31 @@ server.on('error', async (err) => {
 });
 
 server.listen(PORT, HOST, () => {
+  const actualPort = server.address()?.port ?? PORT;
   const { entries, channels } = buildOverviewData();
-  const secrets = readSecrets(ROOT_DIR);
-  const cookieSettings = getCookieSettings(ROOT_DIR, config);
-  console.log(`VideoRadar Yerel Stüdyo çalışıyor: http://${HOST}:${PORT}`);
+  const secrets = readSecrets(DATA_ROOT_DIR);
+  const cookieSettings = getCookieSettings(DATA_ROOT_DIR, config);
+  console.log(`VideoRadar Yerel Stüdyo çalışıyor: http://${HOST}:${actualPort}`);
   console.log(`  Kayıtlar : ${entries.length} içerik (${entries.filter((e) => e.hasReport).length} raporlu) · ${channels.length} kanal/site`);
   console.log(`  Analiz   : ${DEFAULT_ANALYSIS_MODE === 'deep' ? 'Derin Doğrulama (deep)' : 'Hızlı Analiz (fast)'}${SERVER_CLI.silent ? ' · Sessiz Başlatma' : ''}`);
   console.log(`  Profil   : ${PROFILE_PATH}`);
   console.log(`  ASR      : ${config.asr.provider} (${config.asr.model})`);
   console.log(`  Çerez    : ${cookieSettings.mode}${cookieSettings.mode === 'browser' ? ` (${cookieSettings.browser})` : cookieSettings.mode === 'file' ? ` (${cookieSettings.hasCookiesFile ? 'hazır' : 'dosya yok'})` : ''}`);
-  if (secrets.telegram.enabled && secrets.telegram.botToken) {
+  if (!DISABLE_TELEGRAM && secrets.telegram.enabled && secrets.telegram.botToken) {
     telegramBot.reconfigure(secrets.telegram);
   }
 });
 
 function gracefulShutdown() {
   telegramBot.stop();
+  for (const client of sseClients) {
+    try {
+      client.end();
+    } catch {
+      // ignore closed socket errors
+    }
+  }
+  sseClients.clear();
   server.close(() => process.exit(0));
   setTimeout(() => process.exit(0), 1000).unref();
 }

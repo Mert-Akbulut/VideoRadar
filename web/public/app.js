@@ -2817,7 +2817,7 @@ function renderArchive() {
 
     resultsEl.innerHTML = `
       <div class="tools-split-pane" id="tools-split-pane">
-        <div class="tools-master-pane" aria-label="Araçlar ve yöntemler listesi">
+        <div class="tools-master-pane" role="region" aria-label="Araçlar ve yöntemler listesi">
           <ul class="tools-master-list" id="tools-master-list">
             ${masterRowsHtml}
           </ul>
@@ -3373,7 +3373,7 @@ function renderVisualAndTextSection(videoId, sourceType, meta, transcript, conte
             <h2>Gönderi Açıklaması</h2>
             <span class="mono-tag">${escapeHtml(meta?.carousel?.extractor || 'carousel')} · ${content.length} karakter</span>
           </div>
-          <div class="transcript-box">${escapeHtml(content)}</div>
+          <div class="transcript-box" tabindex="0" role="region" aria-label="İçerik transkripti">${escapeHtml(content)}</div>
         </div>
       `);
     }
@@ -3384,7 +3384,7 @@ function renderVisualAndTextSection(videoId, sourceType, meta, transcript, conte
             <h2>Video Slayt Transkripti</h2>
             <span class="mono-tag">${escapeHtml(meta?.transcription?.engine || '—')} · ${transcript.length} karakter</span>
           </div>
-          <div class="transcript-box">${escapeHtml(transcript)}</div>
+          <div class="transcript-box" tabindex="0" role="region" aria-label="İçerik transkripti">${escapeHtml(transcript)}</div>
         </div>
       `);
     }
@@ -3397,7 +3397,7 @@ function renderVisualAndTextSection(videoId, sourceType, meta, transcript, conte
             <h2>${isVideo ? 'Konuşma Metni / Transkript' : 'Çıkarılan Makale Metni'}</h2>
             <span class="mono-tag">${escapeHtml(meta?.transcription?.engine || '—')} · ${bodyText.length} karakter</span>
           </div>
-          <div class="transcript-box">${escapeHtml(bodyText)}</div>
+          <div class="transcript-box" tabindex="0" role="region" aria-label="İçerik transkripti">${escapeHtml(bodyText)}</div>
         </div>
       `);
     }

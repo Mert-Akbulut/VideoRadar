@@ -87,7 +87,7 @@
         </header>
 
         <!-- Real-Data 4-Metric Studio KPI Strip -->
-        <div class="radar-kpi-strip" id="radar-kpi-strip" aria-label="Arşiv özet metrikleri">
+        <div class="radar-kpi-strip" id="radar-kpi-strip" role="region" aria-label="Arşiv özet metrikleri">
           <div class="kpi-tile">
             <span class="kpi-label">Toplam Rapor</span>
             <div class="kpi-value-row">
@@ -726,7 +726,7 @@
 
   <!-- Slide-over Library AI Chat Panel (Persistent Multi-turn Assistant) -->
   <div class="library-chat-backdrop m-backdrop" id="library-chat-backdrop" aria-hidden="true"></div>
-  <aside
+  <div
     class="library-chat-drawer m-drawer m-drawer--compact"
     id="library-chat-drawer"
     role="dialog"
@@ -847,7 +847,7 @@
       />
       <button type="submit" class="btn btn-primary btn-sm m-btn m-focus-ring" id="library-chat-send-btn">Gönder</button>
     </form>
-  </aside>
+  </div>
 
   <div class="toast-region" id="toast-region" aria-live="polite"></div>
 

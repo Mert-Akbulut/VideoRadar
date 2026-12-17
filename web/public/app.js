@@ -45,6 +45,7 @@ const SVG_ICONS = {
   chevronDown: '<svg class="ui-icon status-chevron" width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m6 9 6 6 6-6"/></svg>',
   statusNone: '<svg class="ui-icon" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="9" stroke-dasharray="3 3"/></svg>',
   statusSaved: '<svg class="ui-icon" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m19 21-7-4-7 4V5a2 2 0 0 1 2-2h10a2 2 0 0 1 2 2v16z"/></svg>',
+  statusSavedMini: '<svg class="ui-icon" width="12" height="12" viewBox="0 0 24 24" fill="currentColor" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m19 21-7-4-7 4V5a2 2 0 0 1 2-2h10a2 2 0 0 1 2 2v16z"/></svg>',
   statusInstalled: '<svg class="ui-icon" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="m9 12 2 2 4-4"/></svg>',
   statusRejected: '<svg class="ui-icon" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="m15 9-6 6"/><path d="m9 9 6 6"/></svg>',
   video: '<svg class="ui-icon" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect width="18" height="18" x="3" y="3" rx="2"/><path d="m9.5 8.5 6 3.5-6 3.5V8.5Z"/></svg>',
@@ -712,12 +713,84 @@ async function loadOverview(silent = false) {
         openReport(reportParam, 'archive');
         return;
       }
+      const hashMatch = (window.location.hash || '').match(/^#report\/([a-z0-9_-]{1,80})$/i);
+      if (hashMatch) {
+        openReport(hashMatch[1], 'archive', { pushHistory: false });
+        return;
+      }
     }
     if (state.view === 'report' && state.selectedVideoId) {
-      await loadAndRenderReport(state.selectedVideoId, true);
+      await loadAndRenderReport(state.selectedVideoId, true, { autoMarkRead: false });
     }
   } catch (err) {
     if (!silent) showToast(`Veriler alınamadı: ${err.message}`);
+  }
+}
+
+function applyLocalReportReadState(videoId, isRead, readAt = null) {
+  const cleanRead = Boolean(isRead);
+  const cleanReadAt = cleanRead ? readAt || new Date().toISOString() : null;
+  const entry = state.entries.find((e) => e.videoId === videoId);
+  if (entry) {
+    entry.isRead = cleanRead;
+    entry.readAt = cleanReadAt;
+  }
+  const cached = state.detailCache.get(videoId);
+  if (cached) {
+    cached.isRead = cleanRead;
+    cached.readAt = cleanReadAt;
+    if (cached.report) {
+      cached.report.readAt = cleanReadAt;
+    }
+  }
+}
+
+function syncOpenReportReadButton(videoId, isRead) {
+  if (state.view !== 'report' || state.selectedVideoId !== videoId) return;
+  const btn = document.querySelector(`[data-toggle-report-read="${CSS.escape(videoId)}"]`);
+  if (!btn) return;
+  btn.dataset.nextRead = isRead ? 'false' : 'true';
+  btn.textContent = isRead ? 'Okunmadı yap' : 'Okundu işaretle';
+  btn.setAttribute('aria-pressed', String(Boolean(isRead)));
+}
+
+async function setReportReadState(videoId, read, { silent = false } = {}) {
+  if (!videoId) return;
+  const entry = state.entries.find((e) => e.videoId === videoId);
+  const prevRead = Boolean(entry?.isRead);
+  const prevReadAt = entry?.readAt || null;
+  const targetRead = Boolean(read);
+
+  applyLocalReportReadState(videoId, targetRead, targetRead ? new Date().toISOString() : null);
+  syncOpenReportReadButton(videoId, targetRead);
+  renderRadar();
+  renderArchive();
+
+  try {
+    const res = await fetch(`/api/reports/${encodeURIComponent(videoId)}/read`, {
+      method: 'PUT',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ read: targetRead }),
+    });
+    const data = await res.json().catch(() => ({}));
+    if (!res.ok || !data.ok) {
+      throw new Error(data.error || 'Okundu durumu kaydedilemedi.');
+    }
+    applyLocalReportReadState(videoId, Boolean(data.isRead), data.readAt || null);
+    syncOpenReportReadButton(videoId, Boolean(data.isRead));
+    renderRadar();
+    renderArchive();
+    if (!silent) {
+      showToast(data.isRead ? 'Rapor okundu olarak işaretlendi.' : 'Rapor okunmadı olarak işaretlendi.');
+    }
+  } catch (err) {
+    if (!silent) {
+      applyLocalReportReadState(videoId, prevRead, prevReadAt);
+      syncOpenReportReadButton(videoId, prevRead);
+      renderRadar();
+      renderArchive();
+      showToast(`Hata: ${err.message}`);
+    }
   }
 }
 
@@ -1024,12 +1097,16 @@ function renderRadar() {
         </div>
       `;
 
+      const isUnread = Boolean(e.hasReport && !e.isRead);
       return `
-        <button type="button" class="recent-card m-focus-ring" data-open-report="${escapeHtml(e.videoId)}" data-from-view="radar">
+        <button type="button" class="recent-card m-focus-ring ${isUnread ? 'is-unread' : ''}" data-open-report="${escapeHtml(e.videoId)}" data-from-view="radar">
           ${coverHtml}
           <div class="recent-card-body">
             <div class="recent-card-head">
-              <h3 class="recent-card-title">${escapeHtml(e.displayTitle)}</h3>
+              <div class="recent-card-title-row">
+                ${isUnread ? '<span class="unread-dot" role="img" title="Okunmadı" aria-label="Okunmadı"></span>' : ''}
+                <h3 class="recent-card-title">${escapeHtml(e.displayTitle)}</h3>
+              </div>
               <div class="recent-card-sub">${escapeHtml(formatChannelTag(e.channel, e.platform, e.sourceType))}</div>
             </div>
             <p class="recent-card-reason">${escapeHtml(e.usefulnessReason || e.executiveSummary || '')}</p>
@@ -1074,12 +1151,19 @@ function itemMatchesQuickFilter(item, entry, filter) {
 
 function getUserNoteEntry(canonicalId) {
   const entry = canonicalId ? state.userNotes[canonicalId] : null;
+  const readAt = typeof entry?.readAt === 'string' && entry.readAt ? entry.readAt : null;
   return {
     status: entry?.status || null,
     note: typeof entry?.note === 'string' ? entry.note : '',
     manualClear: Boolean(entry?.manualClear),
+    readAt,
+    isRead: Boolean(readAt),
     updatedAt: entry?.updatedAt || null,
   };
+}
+
+function renderRowStatusDotInner(cls) {
+  return cls === 'is-saved' ? SVG_ICONS.statusSavedMini : '';
 }
 
 function getEffectiveStatus(canonicalId, alreadyInstalled = false) {
@@ -1096,22 +1180,27 @@ function getEffectiveStatus(canonicalId, alreadyInstalled = false) {
   return { status: null, isAuto: false };
 }
 
-function resolveCompactAgentNote(agentNote = '', fallbackNote = '', alreadyInstalled = false) {
+const AGENT_NOTE_COLLAPSE_THRESHOLD = 240;
+
+function resolveFullAgentNote(agentNote = '', fallbackNote = '', alreadyInstalled = false) {
   const raw = String(agentNote || fallbackNote || '')
     .replace(/\s+/g, ' ')
     .trim();
-  if (raw) {
-    if (raw.length <= 150) return raw;
-    const sent = raw.match(/^(.+?[.!?])(?:\s+|$)/);
-    if (sent && sent[1].length >= 24 && sent[1].length <= 150) return sent[1].trim();
-    const slice = raw.slice(0, 149);
-    const sp = slice.lastIndexOf(' ');
-    return `${(sp >= 50 ? slice.slice(0, sp) : slice).replace(/[,;:\-\s]+$/, '')}…`;
-  }
+  if (raw) return raw;
   if (alreadyInstalled) {
     return 'Ortamında zaten mevcut; ekstra kurulum yapmadan doğrudan kullanabilirsin.';
   }
   return 'Özel bir AGY notu yok; detaylar için rapor özetini inceleyebilirsin.';
+}
+
+function resolveCompactAgentNote(agentNote = '', fallbackNote = '', alreadyInstalled = false, maxLen = 190) {
+  const raw = resolveFullAgentNote(agentNote, fallbackNote, alreadyInstalled);
+  if (raw.length <= maxLen) return raw;
+  const sent = raw.match(/^(.+?[.!?])(?:\s+|$)/);
+  if (sent && sent[1].length >= 40 && sent[1].length <= maxLen) return sent[1].trim();
+  const slice = raw.slice(0, maxLen - 1);
+  const sp = slice.lastIndexOf(' ');
+  return `${(sp >= 60 ? slice.slice(0, sp) : slice).replace(/[,;:\-\s]+$/, '')}…`;
 }
 
 function getStatusTriggerPresentation(effective) {
@@ -1137,7 +1226,30 @@ function renderPersonalStatusStrip(canonicalId, { alreadyInstalled = false, agen
   const entry = getUserNoteEntry(canonicalId);
   const effective = getEffectiveStatus(canonicalId, alreadyInstalled);
   const safeId = escapeHtml(canonicalId);
-  const resolvedAgentNote = resolveCompactAgentNote(agentNote, fallbackNote, alreadyInstalled);
+  const fullAgentNote = resolveFullAgentNote(agentNote, fallbackNote, alreadyInstalled);
+  const isLongAgentNote = fullAgentNote.length > AGENT_NOTE_COLLAPSE_THRESHOLD;
+  const shortAgentNote = isLongAgentNote
+    ? resolveCompactAgentNote(fullAgentNote, '', alreadyInstalled, 190)
+    : fullAgentNote;
+  const agentNoteHtml = isLongAgentNote
+    ? `
+      <div class="agent-note-row" data-agent-note="1">
+        <p class="agent-note-body">
+          <span class="agent-note-label">AGY</span>
+          <span class="agent-note-text" data-agent-note-short="1">${escapeHtml(shortAgentNote)}</span>
+          <span class="agent-note-text" data-agent-note-full="1" hidden>${escapeHtml(fullAgentNote)}</span>
+        </p>
+        <button type="button" class="agent-note-toggle m-focus-ring" data-agent-note-toggle="1" aria-expanded="false">Devamını gör</button>
+      </div>
+    `
+    : `
+      <div class="agent-note-row" data-agent-note="1">
+        <p class="agent-note-body">
+          <span class="agent-note-label">AGY</span>
+          <span class="agent-note-text">${escapeHtml(fullAgentNote)}</span>
+        </p>
+      </div>
+    `;
   const hasNote = Boolean(entry.note);
   const trigger = getStatusTriggerPresentation(effective);
   const triggerAutoBadge =
@@ -1169,10 +1281,7 @@ function renderPersonalStatusStrip(canonicalId, { alreadyInstalled = false, agen
 
   return `
     <div class="user-status-strip" data-user-note-strip="${safeId}" data-already-installed="${String(Boolean(alreadyInstalled))}">
-      <div class="agent-note-row" data-agent-note="1">
-        <span class="agent-note-label">AGY</span>
-        <span class="agent-note-text">${escapeHtml(resolvedAgentNote)}</span>
-      </div>
+      ${agentNoteHtml}
 
       <button
         type="button"
@@ -1384,6 +1493,7 @@ function syncUserNoteStripsInDom(canonicalId, showSaved = false) {
       dot.className = `row-status-dot ${statusMeta.cls}`;
       dot.title = statusMeta.label;
       dot.setAttribute('aria-label', statusMeta.label);
+      dot.innerHTML = renderRowStatusDotInner(statusMeta.cls);
     }
   });
 }
@@ -1401,13 +1511,14 @@ function persistUserNote(canonicalId, nextStatus, rawNote, { skipIfUnchanged = f
   }
 
   // Optimistic update prevents duplicate PUT on rapid Enter -> blur transitions
-  if (normalizedStatus === null && normalizedNote === '' && !normalizedManualClear) {
+  if (normalizedStatus === null && normalizedNote === '' && !normalizedManualClear && !prev.readAt) {
     delete state.userNotes[canonicalId];
   } else {
     state.userNotes[canonicalId] = {
       status: normalizedStatus,
       note: normalizedNote,
       manualClear: normalizedManualClear,
+      readAt: prev.readAt || null,
       updatedAt: new Date().toISOString(),
     };
   }
@@ -1455,6 +1566,96 @@ function persistUserNote(canonicalId, nextStatus, rawNote, { skipIfUnchanged = f
     .catch((err) => {
       showToast(`Kaydedilemedi: ${err.message}`);
       loadOverview(true);
+    });
+
+  state.userNoteQueues.set(canonicalId, nextQueue);
+  return nextQueue;
+}
+
+function applyLocalToolReadState(canonicalId, isRead, readAt = null) {
+  if (!canonicalId) return;
+  const prev = getUserNoteEntry(canonicalId);
+  const cleanReadAt = isRead ? readAt || prev.readAt || new Date().toISOString() : null;
+  if (!cleanReadAt && prev.status === null && prev.note === '' && !prev.manualClear) {
+    delete state.userNotes[canonicalId];
+  } else {
+    state.userNotes[canonicalId] = {
+      status: prev.status,
+      note: prev.note,
+      manualClear: prev.manualClear,
+      readAt: cleanReadAt,
+      updatedAt: prev.updatedAt,
+    };
+  }
+}
+
+function syncToolReadInDom(canonicalId, isRead) {
+  if (!canonicalId) return;
+  const unread = !isRead;
+
+  document.querySelectorAll('.tool-list-row[data-canonical-id]').forEach((row) => {
+    if (row.dataset.canonicalId !== canonicalId) return;
+    row.classList.toggle('is-unread', unread);
+    const titleLine = row.querySelector('.tool-row-title-line');
+    if (!titleLine) return;
+    const existingDot = titleLine.querySelector('.unread-dot');
+    if (unread && !existingDot) {
+      const dot = document.createElement('span');
+      dot.className = 'unread-dot';
+      dot.setAttribute('role', 'img');
+      dot.title = 'Okunmadı';
+      dot.setAttribute('aria-label', 'Okunmadı');
+      titleLine.insertBefore(dot, titleLine.firstChild);
+    } else if (!unread && existingDot) {
+      existingDot.remove();
+    }
+  });
+
+  const btn = document.querySelector(`[data-toggle-tool-read="${CSS.escape(canonicalId)}"]`);
+  if (btn) {
+    btn.dataset.nextRead = isRead ? 'false' : 'true';
+    btn.textContent = isRead ? 'Okunmadı yap' : 'Okundu işaretle';
+    btn.setAttribute('aria-pressed', String(Boolean(isRead)));
+  }
+}
+
+function setToolReadState(canonicalId, read, { silent = false } = {}) {
+  if (!canonicalId) return Promise.resolve();
+  const prev = getUserNoteEntry(canonicalId);
+  const targetRead = Boolean(read);
+
+  applyLocalToolReadState(canonicalId, targetRead, targetRead ? new Date().toISOString() : null);
+  syncToolReadInDom(canonicalId, targetRead);
+
+  const prevQueue = state.userNoteQueues.get(canonicalId) || Promise.resolve();
+  const nextQueue = prevQueue
+    .catch(() => {})
+    .then(async () => {
+      const res = await fetch('/api/user-notes/read', {
+        method: 'PUT',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ canonicalId, read: targetRead }),
+      });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok || !data.ok) {
+        throw new Error(data.error || 'Araç okundu durumu kaydedilemedi.');
+      }
+      if (data.userNotes && typeof data.userNotes === 'object') {
+        state.userNotes = data.userNotes;
+      } else {
+        applyLocalToolReadState(canonicalId, Boolean(data.isRead), data.readAt || null);
+      }
+      syncToolReadInDom(canonicalId, Boolean(data.isRead));
+      if (!silent) {
+        showToast(data.isRead ? 'Araç okundu olarak işaretlendi.' : 'Araç okunmadı olarak işaretlendi.');
+      }
+    })
+    .catch((err) => {
+      if (!silent) {
+        applyLocalToolReadState(canonicalId, prev.isRead, prev.readAt);
+        syncToolReadInDom(canonicalId, prev.isRead);
+        showToast(`Hata: ${err.message}`);
+      }
     });
 
   state.userNoteQueues.set(canonicalId, nextQueue);
@@ -2366,10 +2567,14 @@ function renderToolInspectorMarkup(g) {
     .map((s) => {
       const numPart = s.analysisNumber != null ? `#${s.analysisNumber}` : '';
       const scorePair = `G:${s.cred ?? '—'} · F:${s.useful ?? '—'}`;
+      const isSourceUnread = !s.isRead;
       return `
-        <div class="inspector-source-item">
+        <div class="inspector-source-item ${isSourceUnread ? 'is-unread' : ''}">
           <div class="inspector-source-info">
-            <div class="inspector-source-title" title="${escapeHtml(s.displayTitle)}">${escapeHtml(s.displayTitle)}</div>
+            <div class="inspector-source-title-row">
+              ${isSourceUnread ? '<span class="unread-dot" role="img" title="Okunmadı" aria-label="Okunmadı"></span>' : ''}
+              <div class="inspector-source-title" title="${escapeHtml(s.displayTitle)}">${escapeHtml(s.displayTitle)}</div>
+            </div>
             <div class="inspector-source-meta">
               ${numPart ? `<span class="meta-stamp tabular-nums">${escapeHtml(numPart)}</span><span class="meta-sep" aria-hidden="true">·</span>` : ''}
               <span>${escapeHtml(s.channelTag)}</span>
@@ -2412,12 +2617,21 @@ function renderToolInspectorMarkup(g) {
         <div class="status-segmented" role="group" aria-label="Kişisel durum">
           ${statusSegmentHtml}
         </div>
-        <button
-          type="button"
-          class="compare-toggle-btn m-btn m-focus-ring ${isCompared ? 'is-active' : ''}"
-          data-compare-toggle="${safeId}"
-          aria-pressed="${String(isCompared)}"
-        >${isCompared ? `${SVG_ICONS.checkSmall}<span>Seçildi</span>` : `${SVG_ICONS.compare}<span>Kıyasla</span>`}</button>
+        <div class="inspector-secondary-actions">
+          <button
+            type="button"
+            class="compare-toggle-btn m-btn m-focus-ring ${isCompared ? 'is-active' : ''}"
+            data-compare-toggle="${safeId}"
+            aria-pressed="${String(isCompared)}"
+          >${isCompared ? `${SVG_ICONS.checkSmall}<span>Seçildi</span>` : `${SVG_ICONS.compare}<span>Kıyasla</span>`}</button>
+          <button
+            type="button"
+            class="btn btn-ghost btn-sm m-btn m-focus-ring"
+            data-toggle-tool-read="${safeId}"
+            data-next-read="${entry.isRead ? 'false' : 'true'}"
+            aria-pressed="${String(entry.isRead)}"
+          >${entry.isRead ? 'Okunmadı yap' : 'Okundu işaretle'}</button>
+        </div>
       </div>
 
       <div class="inspector-metrics-grid">
@@ -2489,7 +2703,7 @@ function renderToolInspectorMarkup(g) {
   `;
 }
 
-function selectArchiveTool(canonicalId, { focusRow = false, scrollIntoView = true } = {}) {
+function selectArchiveTool(canonicalId, { focusRow = false, scrollIntoView = true, markRead = true } = {}) {
   const tool = (state.lastVisibleTools || []).find((t) => t.canonicalId === canonicalId);
   if (!tool) return;
   if (state.selectedToolCanonicalId !== tool.canonicalId) {
@@ -2510,6 +2724,10 @@ function selectArchiveTool(canonicalId, { focusRow = false, scrollIntoView = tru
   if (detailPane) {
     detailPane.innerHTML = renderToolInspectorMarkup(tool);
     detailPane.scrollTop = 0;
+  }
+
+  if (markRead && !getUserNoteEntry(tool.canonicalId).isRead) {
+    setToolReadState(tool.canonicalId, true, { silent: true });
   }
 
   if (activeRow) {
@@ -2651,6 +2869,8 @@ function renderArchive() {
             channelTag: formatChannelTag(entry.channel, entry.platform, entry.sourceType),
             cred: entry.credibilityScore,
             useful: entry.usefulnessScore,
+            isRead: Boolean(entry.isRead),
+            readAt: entry.readAt || null,
           });
         }
       }
@@ -2783,13 +3003,14 @@ function renderArchive() {
         const isSelected = g.canonicalId === selectedTool.canonicalId;
         const usefulTone = g.hasUsefulScore ? scoreTone(g.maxUseful) : 'none';
         const statusDot = getRowStatusDotMeta(effective);
+        const isToolUnread = !getUserNoteEntry(g.canonicalId).isRead;
         const safeId = escapeHtml(g.canonicalId);
 
         return `
           <li>
             <button
               type="button"
-              class="tool-list-row m-focus-ring ${isSelected ? 'is-selected' : ''} ${isDimmedRejected ? 'is-user-rejected' : ''}"
+              class="tool-list-row m-focus-ring ${isSelected ? 'is-selected' : ''} ${isDimmedRejected ? 'is-user-rejected' : ''} ${isToolUnread ? 'is-unread' : ''}"
               data-select-tool="${safeId}"
               data-tool-card="1"
               data-canonical-id="${safeId}"
@@ -2798,6 +3019,7 @@ function renderArchive() {
               ${renderToolMonogram(g.name, g.tags)}
               <span class="tool-row-main">
                 <span class="tool-row-title-line">
+                  ${isToolUnread ? '<span class="unread-dot" role="img" title="Okunmadı" aria-label="Okunmadı"></span>' : ''}
                   <span class="tool-row-name">${escapeHtml(g.name)}</span>
                 </span>
                 <span class="tool-row-summary">${escapeHtml(g.summary || g.agentNote || '')}</span>
@@ -2807,7 +3029,7 @@ function renderArchive() {
                   <span class="score-dot tone-${usefulTone}" aria-hidden="true"></span>
                   <span>${g.hasUsefulScore ? `${g.maxUseful}/10` : '—'}</span>
                 </span>
-                <span class="row-status-dot ${statusDot.cls}" title="${escapeHtml(statusDot.label)}" aria-label="${escapeHtml(statusDot.label)}"></span>
+                <span class="row-status-dot ${statusDot.cls}" title="${escapeHtml(statusDot.label)}" aria-label="${escapeHtml(statusDot.label)}">${renderRowStatusDotInner(statusDot.cls)}</span>
               </span>
             </button>
           </li>
@@ -2936,10 +3158,14 @@ function renderArchive() {
               ? `<span class="badge badge-cat">${escapeHtml(categoryLabel(e.category))}</span>`
               : '';
 
+          const isUnread = Boolean(e.hasReport && !e.isRead);
           return `
-            <article class="archive-row source-card" data-source-card="${escapeHtml(e.videoId)}" data-analysis-number="${e.analysisNumber != null ? escapeHtml(String(e.analysisNumber)) : ''}">
+            <article class="archive-row source-card ${isUnread ? 'is-unread' : ''}" data-source-card="${escapeHtml(e.videoId)}" data-analysis-number="${e.analysisNumber != null ? escapeHtml(String(e.analysisNumber)) : ''}">
               <div class="source-card-body">
-                <h2 class="archive-row-title">${escapeHtml(e.displayTitle)}</h2>
+                <div class="archive-row-title-row">
+                  ${isUnread ? '<span class="unread-dot" role="img" title="Okunmadı" aria-label="Okunmadı"></span>' : ''}
+                  <h2 class="archive-row-title">${escapeHtml(e.displayTitle)}</h2>
+                </div>
                 <div class="card-meta-inline">
                   <span class="meta-stamp tabular-nums">${escapeHtml(stamp)}</span>
                   <span class="meta-sep" aria-hidden="true">·</span>
@@ -3218,7 +3444,7 @@ function renderChannelsPane() {
 // =========================================================
 // INLINE VIEW: RAPOR GÖRÜNÜMÜ (Strict Actionable Rules)
 // =========================================================
-async function loadAndRenderReport(videoId, forceReload = false) {
+async function loadAndRenderReport(videoId, forceReload = false, { autoMarkRead = true } = {}) {
   const canvas = document.getElementById('report-canvas');
   document.getElementById('report-id-pill').textContent = videoId || '';
   if (!videoId) {
@@ -3227,7 +3453,11 @@ async function loadAndRenderReport(videoId, forceReload = false) {
   }
 
   if (!forceReload && state.detailCache.has(videoId)) {
-    renderReportDossier(state.detailCache.get(videoId));
+    const cachedDetail = state.detailCache.get(videoId);
+    renderReportDossier(cachedDetail);
+    if (autoMarkRead && cachedDetail?.report && !cachedDetail.isRead) {
+      setReportReadState(videoId, true, { silent: true });
+    }
     return;
   }
 
@@ -3245,6 +3475,9 @@ async function loadAndRenderReport(videoId, forceReload = false) {
     const detail = await res.json();
     state.detailCache.set(videoId, detail);
     renderReportDossier(detail);
+    if (autoMarkRead && detail?.report && !detail.isRead) {
+      setReportReadState(videoId, true, { silent: true });
+    }
   } catch (err) {
     canvas.innerHTML = `<div class="inline-alert">${escapeHtml(err.message)}</div>`;
   }
@@ -3647,6 +3880,13 @@ function renderReportDossier(detail) {
           <div class="cmd-actions" style="align-items:center;">
             ${extUrl ? `<a class="btn btn-secondary btn-sm" href="${escapeHtml(extUrl)}" target="_blank" rel="noopener noreferrer">Orijinal Kaynağı Aç</a>` : ''}
             <button type="button" class="btn btn-ghost btn-sm" data-run-agy="${escapeHtml(videoId)}">Yeniden Analiz Et</button>
+            <button
+              type="button"
+              class="btn btn-ghost btn-sm"
+              data-toggle-report-read="${escapeHtml(videoId)}"
+              data-next-read="${detail.isRead || report.readAt ? 'false' : 'true'}"
+              aria-pressed="${String(Boolean(detail.isRead || report.readAt))}"
+            >${detail.isRead || report.readAt ? 'Okunmadı yap' : 'Okundu işaretle'}</button>
           </div>
           <div class="dossier-footnotes">
             <span>Analiz: ${formatDate(report.analyzedAt)}</span>
@@ -4513,6 +4753,18 @@ function connectEvents() {
     } catch {
       info = {};
     }
+    if (info.reason === 'report-read' && info.videoId) {
+      applyLocalReportReadState(info.videoId, Boolean(info.isRead), info.readAt || null);
+      syncOpenReportReadButton(info.videoId, Boolean(info.isRead));
+      renderRadar();
+      renderArchive();
+      return;
+    }
+    if (info.reason === 'tool-read' && info.canonicalId) {
+      applyLocalToolReadState(info.canonicalId, Boolean(info.isRead), info.readAt || null);
+      syncToolReadInDom(info.canonicalId, Boolean(info.isRead));
+      return;
+    }
     if (info.videoId) state.detailCache.delete(info.videoId);
     await loadOverview(true);
 
@@ -4773,6 +5025,14 @@ window.addEventListener('popstate', (e) => {
   }
 });
 
+window.addEventListener('hashchange', () => {
+  const hash = window.location.hash || '';
+  const match = hash.match(/^#report\/([a-z0-9_-]{1,80})$/i);
+  if (match && (state.view !== 'report' || state.selectedVideoId !== match[1])) {
+    openReport(match[1], 'archive', { pushHistory: false });
+  }
+});
+
 const radarInputEl = document.getElementById('urls-input');
 radarInputEl.addEventListener('input', () => {
   autoResizeRadarInput();
@@ -5030,6 +5290,21 @@ document.getElementById('main-content').addEventListener('click', (e) => {
     copyText(btn.dataset.copyCmd, 'Komut kopyalandı');
   } else if (btn.dataset.copyAgy) {
     copyText(btn.dataset.copyAgy, 'AGY görevi kopyalandı');
+  } else if (btn.dataset.agentNoteToggle !== undefined) {
+    const row = btn.closest('[data-agent-note]');
+    const shortEl = row?.querySelector('[data-agent-note-short]');
+    const fullEl = row?.querySelector('[data-agent-note-full]');
+    if (shortEl && fullEl) {
+      const expanding = fullEl.hidden;
+      shortEl.hidden = expanding;
+      fullEl.hidden = !expanding;
+      btn.setAttribute('aria-expanded', String(expanding));
+      btn.textContent = expanding ? 'Kısalt' : 'Devamını gör';
+    }
+  } else if (btn.dataset.toggleReportRead) {
+    setReportReadState(btn.dataset.toggleReportRead, btn.dataset.nextRead === 'true', { silent: false });
+  } else if (btn.dataset.toggleToolRead) {
+    setToolReadState(btn.dataset.toggleToolRead, btn.dataset.nextRead === 'true', { silent: false });
   } else if (btn.dataset.openReport) {
     const clickedCanonicalId =
       btn.dataset.cardCanonical || btn.closest('[data-tool-card]')?.dataset.canonicalId || null;

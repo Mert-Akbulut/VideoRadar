@@ -244,6 +244,57 @@ function parseValidAnalysisNumber(value) {
   return Number.isInteger(num) && num > 0 ? num : null;
 }
 
+function normalizeReadAt(value) {
+  if (typeof value !== 'string') return null;
+  const trimmed = value.trim();
+  if (!trimmed) return null;
+  const parsed = Date.parse(trimmed);
+  return Number.isFinite(parsed) ? trimmed : null;
+}
+
+let reportReadWriteQueue = Promise.resolve();
+
+function updateReportReadStateSerialized(videoId, read) {
+  const task = reportReadWriteQueue.then(() => {
+    const reportPath = path.join(REPORTS_DIR, `${videoId}.json`);
+    const report = safeReadJson(reportPath);
+    if (!report || typeof report !== 'object' || Array.isArray(report)) {
+      return { found: false, videoId, isRead: false, readAt: null, changed: false };
+    }
+
+    const existingReadAt = normalizeReadAt(report.readAt);
+    let nextReadAt = existingReadAt;
+    let changed = false;
+
+    if (read) {
+      if (!existingReadAt) {
+        nextReadAt = new Date().toISOString();
+        const updated = { ...report, readAt: nextReadAt };
+        writeFileAtomicSafe(reportPath, `${JSON.stringify(updated, null, 2)}\n`);
+        changed = true;
+      }
+    } else if (existingReadAt || Object.prototype.hasOwnProperty.call(report, 'readAt')) {
+      const updated = { ...report };
+      delete updated.readAt;
+      writeFileAtomicSafe(reportPath, `${JSON.stringify(updated, null, 2)}\n`);
+      nextReadAt = null;
+      changed = true;
+    } else {
+      nextReadAt = null;
+    }
+
+    return {
+      found: true,
+      videoId,
+      isRead: Boolean(nextReadAt),
+      readAt: nextReadAt,
+      changed,
+    };
+  });
+  reportReadWriteQueue = task.catch(() => {});
+  return task;
+}
+
 function getReportCreatedMs(report, filePath) {
   const rawDate = report?.createdAt || report?.analyzedAt || '';
   const parsed = rawDate ? Date.parse(rawDate) : Number.NaN;
@@ -382,11 +433,13 @@ function readUserNotes() {
         ? val.note.replace(/[\r\n]+/g, ' ').trim().slice(0, USER_NOTE_MAX_LENGTH)
         : '';
     const manualClear = status !== null ? false : Boolean(val.manualClear);
-    if (status === null && note === '' && !manualClear) continue;
+    const readAt = normalizeReadAt(val.readAt);
+    if (status === null && note === '' && !manualClear && !readAt) continue;
     clean[key] = {
       status,
       note,
       manualClear,
+      readAt,
       updatedAt: typeof val.updatedAt === 'string' && val.updatedAt ? val.updatedAt : null,
     };
   }
@@ -398,8 +451,9 @@ let userNotesWriteQueue = Promise.resolve();
 function updateUserNoteSerialized({ canonicalId, status, note, manualClear = false }) {
   const task = userNotesWriteQueue.then(() => {
     const notes = readUserNotes();
+    const existingReadAt = normalizeReadAt(notes[canonicalId]?.readAt);
     const effectiveManualClear = status !== null ? false : Boolean(manualClear);
-    if (status === null && note === '' && !effectiveManualClear) {
+    if (status === null && note === '' && !effectiveManualClear && !existingReadAt) {
       delete notes[canonicalId];
       writeFileAtomicSafe(USER_NOTES_PATH, `${JSON.stringify(notes, null, 2)}\n`);
       return { canonicalId, entry: null, deleted: true, userNotes: notes };
@@ -408,11 +462,71 @@ function updateUserNoteSerialized({ canonicalId, status, note, manualClear = fal
       status,
       note,
       manualClear: effectiveManualClear,
+      readAt: existingReadAt,
       updatedAt: new Date().toISOString(),
     };
     notes[canonicalId] = entry;
     writeFileAtomicSafe(USER_NOTES_PATH, `${JSON.stringify(notes, null, 2)}\n`);
     return { canonicalId, entry, deleted: false, userNotes: notes };
+  });
+  userNotesWriteQueue = task.catch(() => {});
+  return task;
+}
+
+function updateToolReadStateSerialized({ canonicalId, read }) {
+  const task = userNotesWriteQueue.then(() => {
+    const notes = readUserNotes();
+    const prev = notes[canonicalId] || {
+      status: null,
+      note: '',
+      manualClear: false,
+      readAt: null,
+      updatedAt: null,
+    };
+    const existingReadAt = normalizeReadAt(prev.readAt);
+    let nextReadAt = existingReadAt;
+    let changed = false;
+
+    if (read) {
+      if (!existingReadAt) {
+        nextReadAt = new Date().toISOString();
+        notes[canonicalId] = {
+          status: prev.status,
+          note: prev.note,
+          manualClear: prev.manualClear,
+          readAt: nextReadAt,
+          updatedAt: prev.updatedAt,
+        };
+        writeFileAtomicSafe(USER_NOTES_PATH, `${JSON.stringify(notes, null, 2)}\n`);
+        changed = true;
+      }
+    } else if (existingReadAt) {
+      nextReadAt = null;
+      if (prev.status === null && prev.note === '' && !prev.manualClear) {
+        delete notes[canonicalId];
+      } else {
+        notes[canonicalId] = {
+          status: prev.status,
+          note: prev.note,
+          manualClear: prev.manualClear,
+          readAt: null,
+          updatedAt: prev.updatedAt,
+        };
+      }
+      writeFileAtomicSafe(USER_NOTES_PATH, `${JSON.stringify(notes, null, 2)}\n`);
+      changed = true;
+    } else {
+      nextReadAt = null;
+    }
+
+    return {
+      canonicalId,
+      isRead: Boolean(nextReadAt),
+      readAt: nextReadAt,
+      entry: notes[canonicalId] || null,
+      userNotes: notes,
+      changed,
+    };
   });
   userNotesWriteQueue = task.catch(() => {});
   return task;
@@ -780,6 +894,8 @@ function buildOverviewData() {
         itemsCount: 0,
         items: [],
         previouslyReviewed: [],
+        readAt: null,
+        isRead: false,
         analyzedAt: null,
         updatedAt: meta?.processing?.completedAt || status?.updatedAt || fs.statSync(dir).mtime.toISOString(),
       });
@@ -804,6 +920,7 @@ function buildOverviewData() {
       const items = Array.isArray(report.items) ? report.items.map(normalizeItemFields) : [];
       const origUrl = report.video?.originalUrl || existing.originalUrl || null;
       const displayTitle = report.displayTitle || report.video?.title || existing.displayTitle || videoId;
+      const readAt = normalizeReadAt(report.readAt);
 
       entriesMap.set(videoId, {
         ...existing,
@@ -833,6 +950,8 @@ function buildOverviewData() {
         itemsCount: items.length,
         items,
         previouslyReviewed: Array.isArray(report.previouslyReviewed) ? report.previouslyReviewed : [],
+        readAt,
+        isRead: Boolean(readAt),
         analyzedAt: report.analyzedAt || existing.updatedAt || new Date().toISOString(),
         updatedAt: report.analyzedAt || existing.updatedAt || new Date().toISOString(),
       });
@@ -2331,6 +2450,41 @@ const server = http.createServer(async (req, res) => {
       }
     }
 
+    // Tool-level Read / Unread PUT (persisted in data/user-notes.json without overwriting status or note)
+    if (req.method === 'PUT' && pathname === '/api/user-notes/read') {
+      const body = await readJsonBody(req, 1024 * 8);
+      const rawId = typeof body.canonicalId === 'string' ? body.canonicalId.trim() : '';
+      if (!isValidCanonicalId(rawId)) {
+        return sendJson(res, 400, {
+          error: 'Geçersiz veya boş canonicalId. Yalnızca harf, rakam ve . _ / @ : - karakterleri kullanılabilir.',
+        });
+      }
+      if (typeof body.read !== 'boolean') {
+        return sendJson(res, 400, { error: 'read alanı boolean olmalıdır.' });
+      }
+
+      const result = await updateToolReadStateSerialized({
+        canonicalId: rawId,
+        read: body.read,
+      });
+      if (result.changed) {
+        broadcast('refresh', {
+          reason: 'tool-read',
+          canonicalId: result.canonicalId,
+          isRead: result.isRead,
+          readAt: result.readAt,
+        });
+      }
+      return sendJson(res, 200, {
+        ok: true,
+        canonicalId: result.canonicalId,
+        isRead: result.isRead,
+        readAt: result.readAt,
+        entry: result.entry,
+        userNotes: result.userNotes,
+      });
+    }
+
     // Personal Status & Short Note PUT (stored in data/user-notes.json by canonicalId)
     if (req.method === 'PUT' && pathname === '/api/user-notes') {
       const body = await readJsonBody(req, 1024 * 16);
@@ -2587,6 +2741,43 @@ const server = http.createServer(async (req, res) => {
       });
     }
 
+    // Mark single report read / unread (persisted in data/reports/<id>.json; never touches user-notes.json)
+    const reportReadMatch =
+      req.method === 'PUT' ? pathname.match(/^\/api\/reports\/([^/]+)\/read$/) : null;
+    if (reportReadMatch) {
+      let videoId;
+      try {
+        videoId = decodeURIComponent(reportReadMatch[1]);
+      } catch {
+        return sendJson(res, 400, { error: 'Geçersiz rapor ID.' });
+      }
+      if (!SAFE_ID_RE.test(videoId)) {
+        return sendJson(res, 400, { error: 'Geçersiz rapor ID.' });
+      }
+      const body = await readJsonBody(req, 1024 * 8);
+      if (typeof body.read !== 'boolean') {
+        return sendJson(res, 400, { error: 'read alanı boolean olmalıdır.' });
+      }
+      const result = await updateReportReadStateSerialized(videoId, body.read);
+      if (!result.found) {
+        return sendJson(res, 404, { error: 'Rapor bulunamadı.' });
+      }
+      if (result.changed) {
+        broadcast('refresh', {
+          reason: 'report-read',
+          videoId: result.videoId,
+          isRead: result.isRead,
+          readAt: result.readAt,
+        });
+      }
+      return sendJson(res, 200, {
+        ok: true,
+        videoId: result.videoId,
+        isRead: result.isRead,
+        readAt: result.readAt,
+      });
+    }
+
     // Single report details
     if (req.method === 'GET' && pathname.startsWith('/api/reports/')) {
       const videoId = pathname.slice('/api/reports/'.length);
@@ -2609,10 +2800,12 @@ const server = http.createServer(async (req, res) => {
         return sendJson(res, 404, { error: 'Rapor veya içerik paketi bulunamadı.' });
       }
       const sourceType = normalizeSourceType(meta, reportJson);
+      const readAt = normalizeReadAt(reportJson?.readAt);
       const enrichedReport = reportJson
         ? {
             ...reportJson,
             sourceType,
+            readAt,
             displayTitle: reportJson.displayTitle || reportJson.video?.title || meta?.title || videoId,
             items: Array.isArray(reportJson.items) ? reportJson.items.map(normalizeItemFields) : [],
           }
@@ -2621,6 +2814,8 @@ const server = http.createServer(async (req, res) => {
       return sendJson(res, 200, {
         videoId,
         sourceType,
+        readAt,
+        isRead: Boolean(readAt),
         report: enrichedReport,
         markdown: reportMd,
         meta,

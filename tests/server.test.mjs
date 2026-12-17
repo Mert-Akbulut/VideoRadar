@@ -40,8 +40,11 @@ function rawHttpGet(baseUrl, rawPath) {
   });
 }
 
-async function startIsolatedServer() {
+async function startIsolatedServer({ seedFn = null } = {}) {
   const tempDataRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'videoradar-server-test-'));
+  if (typeof seedFn === 'function') {
+    seedFn(tempDataRoot);
+  }
   const child = spawn(process.execPath, [SERVER_PATH], {
     cwd: ROOT_DIR,
     env: {
@@ -238,6 +241,300 @@ test('web/server.mjs HTTP static serving, path traversal guard, read-only GET AP
     ac.abort();
     await reader.cancel().catch(() => {});
   } finally {
+    await srv.stop();
+  }
+});
+
+test('report read/unread API persists readAt cross-device, preserves user-notes Durum, and handles legacy reports', async () => {
+  const legacyReportId = 'legacy_read_test_01';
+  const srv = await startIsolatedServer({
+    seedFn: (dataRoot) => {
+      const reportsDir = path.join(dataRoot, 'data', 'reports');
+      fs.mkdirSync(reportsDir, { recursive: true });
+      // Legacy report JSON intentionally has NO readAt field
+      fs.writeFileSync(
+        path.join(reportsDir, `${legacyReportId}.json`),
+        JSON.stringify(
+          {
+            videoId: legacyReportId,
+            sourceType: 'video',
+            analysisNumber: 7,
+            displayTitle: 'Legacy Report Without ReadAt',
+            category: 'tech_ai',
+            credibilityScore: 8,
+            usefulnessScore: 9,
+            executiveSummary: 'Özet metin.',
+            analyzedAt: '2026-12-10T10:00:00.000Z',
+            items: [
+              {
+                name: 'SampleTool',
+                canonicalId: 'sample-tool',
+                actionType: 'installable_tool',
+                summary: 'Kısa özet',
+                agentNote: 'Uzun AGY değerlendirme notu.',
+              },
+            ],
+            claims: [],
+          },
+          null,
+          2
+        ),
+        'utf8'
+      );
+    },
+  });
+
+  try {
+    // 1. Seed a personal Durum (saved / Bakacağım) so we can verify readAt never overwrites it
+    const noteRes = await fetch(`${srv.baseUrl}/api/user-notes`, {
+      method: 'PUT',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ canonicalId: 'sample-tool', status: 'saved', note: 'Sonra deneyeceğim' }),
+    });
+    assert.equal(noteRes.status, 200);
+
+    // 2. Legacy report without readAt reports isRead: false, readAt: null on both overview & detail (read-only GET)
+    const overviewBefore = await (await fetch(`${srv.baseUrl}/api/overview`)).json();
+    const entryBefore = overviewBefore.entries.find((e) => e.videoId === legacyReportId);
+    assert.ok(entryBefore);
+    assert.equal(entryBefore.isRead, false);
+    assert.equal(entryBefore.readAt, null);
+
+    const detailBefore = await (await fetch(`${srv.baseUrl}/api/reports/${legacyReportId}`)).json();
+    assert.equal(detailBefore.isRead, false);
+    assert.equal(detailBefore.readAt, null);
+    assert.equal(detailBefore.report.readAt, null);
+
+    // 3. Mark read via PUT /api/reports/:id/read
+    const markReadRes = await fetch(`${srv.baseUrl}/api/reports/${legacyReportId}/read`, {
+      method: 'PUT',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ read: true }),
+    });
+    assert.equal(markReadRes.status, 200);
+    const markReadBody = await markReadRes.json();
+    assert.equal(markReadBody.ok, true);
+    assert.equal(markReadBody.videoId, legacyReportId);
+    assert.equal(markReadBody.isRead, true);
+    assert.equal(typeof markReadBody.readAt, 'string');
+    assert.ok(Number.isFinite(Date.parse(markReadBody.readAt)));
+
+    // Idempotent second read preserves original readAt timestamp
+    const markReadAgain = await (
+      await fetch(`${srv.baseUrl}/api/reports/${legacyReportId}/read`, {
+        method: 'PUT',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ read: true }),
+      })
+    ).json();
+    assert.equal(markReadAgain.readAt, markReadBody.readAt);
+
+    // 4. Fresh GET /api/overview and GET /api/reports/:id reflect persisted readAt (cross-device sync)
+    //    AND personal Durum ('saved') in userNotes remains untouched
+    const overviewAfterRead = await (await fetch(`${srv.baseUrl}/api/overview`)).json();
+    const entryAfterRead = overviewAfterRead.entries.find((e) => e.videoId === legacyReportId);
+    assert.equal(entryAfterRead.isRead, true);
+    assert.equal(entryAfterRead.readAt, markReadBody.readAt);
+    assert.equal(overviewAfterRead.userNotes['sample-tool']?.status, 'saved');
+    assert.equal(overviewAfterRead.userNotes['sample-tool']?.note, 'Sonra deneyeceğim');
+
+    const detailAfterRead = await (await fetch(`${srv.baseUrl}/api/reports/${legacyReportId}`)).json();
+    assert.equal(detailAfterRead.isRead, true);
+    assert.equal(detailAfterRead.readAt, markReadBody.readAt);
+
+    // 5. Toggle back to unread via PUT /api/reports/:id/read { read: false }
+    const markUnreadRes = await fetch(`${srv.baseUrl}/api/reports/${legacyReportId}/read`, {
+      method: 'PUT',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ read: false }),
+    });
+    assert.equal(markUnreadRes.status, 200);
+    const markUnreadBody = await markUnreadRes.json();
+    assert.equal(markUnreadBody.ok, true);
+    assert.equal(markUnreadBody.isRead, false);
+    assert.equal(markUnreadBody.readAt, null);
+
+    const overviewAfterUnread = await (await fetch(`${srv.baseUrl}/api/overview`)).json();
+    const entryAfterUnread = overviewAfterUnread.entries.find((e) => e.videoId === legacyReportId);
+    assert.equal(entryAfterUnread.isRead, false);
+    assert.equal(entryAfterUnread.readAt, null);
+    assert.equal(overviewAfterUnread.userNotes['sample-tool']?.status, 'saved');
+
+    // 6. Validation & error handling (400 invalid payload/ID, 404 missing report)
+    const badPayload = await fetch(`${srv.baseUrl}/api/reports/${legacyReportId}/read`, {
+      method: 'PUT',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ read: 'yes' }),
+    });
+    assert.equal(badPayload.status, 400);
+
+    const missingReport = await fetch(`${srv.baseUrl}/api/reports/does_not_exist_99/read`, {
+      method: 'PUT',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ read: true }),
+    });
+    assert.equal(missingReport.status, 404);
+  } finally {
+    await srv.stop();
+  }
+});
+
+test('tool-level read/unread API persists readAt, broadcasts SSE sync, preserves Durum/Not, and isolates report/sibling tools', async () => {
+  const reportId = 'multi_tool_report_01';
+  const srv = await startIsolatedServer({
+    seedFn: (dataRoot) => {
+      const dataDir = path.join(dataRoot, 'data');
+      const reportsDir = path.join(dataDir, 'reports');
+      fs.mkdirSync(reportsDir, { recursive: true });
+      // Legacy user-notes.json entry intentionally omits readAt
+      fs.writeFileSync(
+        path.join(dataDir, 'user-notes.json'),
+        JSON.stringify(
+          {
+            'tool-alpha': {
+              status: 'saved',
+              note: 'Öncelikli araç',
+              manualClear: false,
+              updatedAt: '2026-12-10T10:00:00.000Z',
+            },
+          },
+          null,
+          2
+        ),
+        'utf8'
+      );
+      fs.writeFileSync(
+        path.join(reportsDir, `${reportId}.json`),
+        JSON.stringify(
+          {
+            videoId: reportId,
+            sourceType: 'video',
+            analysisNumber: 8,
+            displayTitle: 'Two Tools Report',
+            category: 'tech_ai',
+            credibilityScore: 9,
+            usefulnessScore: 8,
+            executiveSummary: 'İki araçlı rapor.',
+            analyzedAt: '2026-12-11T10:00:00.000Z',
+            items: [
+              { name: 'Tool Alpha', canonicalId: 'tool-alpha', actionType: 'installable_tool', summary: 'A' },
+              { name: 'Tool Beta', canonicalId: 'tool-beta', actionType: 'installable_tool', summary: 'B' },
+            ],
+            claims: [],
+          },
+          null,
+          2
+        ),
+        'utf8'
+      );
+    },
+  });
+
+  const ac = new AbortController();
+  let reader = null;
+  try {
+    // 1. Legacy user-notes entry without readAt loads cleanly as unread while keeping Durum/Not
+    const ovInitial = await (await fetch(`${srv.baseUrl}/api/overview`)).json();
+    assert.equal(ovInitial.userNotes['tool-alpha']?.status, 'saved');
+    assert.equal(ovInitial.userNotes['tool-alpha']?.note, 'Öncelikli araç');
+    assert.equal(ovInitial.userNotes['tool-alpha']?.readAt, null);
+    assert.equal(ovInitial.userNotes['tool-beta'], undefined);
+
+    // 2. Connect a second client (simulating phone/desktop SSE listener)
+    const sseRes = await fetch(`${srv.baseUrl}/api/events`, { signal: ac.signal });
+    assert.equal(sseRes.status, 200);
+    reader = sseRes.body.getReader();
+    const decoder = new TextDecoder();
+    const firstChunk = await reader.read();
+    assert.match(decoder.decode(firstChunk.value || new Uint8Array()), /event:\s*connected/);
+
+    // 3. Mark tool-alpha as read -> persists readAt, broadcasts SSE tool-read, keeps Durum/Not, leaves tool-beta & report unread
+    const readRes = await fetch(`${srv.baseUrl}/api/user-notes/read`, {
+      method: 'PUT',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ canonicalId: 'tool-alpha', read: true }),
+    });
+    assert.equal(readRes.status, 200);
+    const readBody = await readRes.json();
+    assert.equal(readBody.ok, true);
+    assert.equal(readBody.canonicalId, 'tool-alpha');
+    assert.equal(readBody.isRead, true);
+    assert.equal(typeof readBody.readAt, 'string');
+    assert.equal(readBody.entry?.status, 'saved');
+    assert.equal(readBody.entry?.note, 'Öncelikli araç');
+
+    const sseChunk = await reader.read();
+    const sseText = decoder.decode(sseChunk.value || new Uint8Array());
+    assert.match(sseText, /event:\s*refresh/);
+    assert.match(sseText, /"reason":"tool-read"/);
+    assert.match(sseText, /"canonicalId":"tool-alpha"/);
+    assert.match(sseText, /"isRead":true/);
+
+    // Idempotent second read preserves original readAt timestamp
+    const readAgain = await (
+      await fetch(`${srv.baseUrl}/api/user-notes/read`, {
+        method: 'PUT',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ canonicalId: 'tool-alpha', read: true }),
+      })
+    ).json();
+    assert.equal(readAgain.readAt, readBody.readAt);
+
+    // Sibling tool & source report remain unread
+    const ovAfterRead = await (await fetch(`${srv.baseUrl}/api/overview`)).json();
+    assert.equal(ovAfterRead.userNotes['tool-alpha']?.readAt, readBody.readAt);
+    assert.equal(ovAfterRead.userNotes['tool-beta'], undefined);
+    const reportEntry = ovAfterRead.entries.find((e) => e.videoId === reportId);
+    assert.equal(reportEntry?.isRead, false);
+    assert.equal(reportEntry?.readAt, null);
+
+    // 4. Clearing Durum and Not via PUT /api/user-notes must preserve readAt
+    const clearStatusRes = await fetch(`${srv.baseUrl}/api/user-notes`, {
+      method: 'PUT',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ canonicalId: 'tool-alpha', status: null, note: '' }),
+    });
+    assert.equal(clearStatusRes.status, 200);
+    const clearStatusBody = await clearStatusRes.json();
+    assert.equal(clearStatusBody.deleted, false);
+    assert.equal(clearStatusBody.entry?.readAt, readBody.readAt);
+    assert.equal(clearStatusBody.entry?.status, null);
+
+    // 5. Restore Durum + Not, then toggle tool-alpha back to unread -> preserves Durum + Not
+    await fetch(`${srv.baseUrl}/api/user-notes`, {
+      method: 'PUT',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ canonicalId: 'tool-alpha', status: 'installed', note: 'Kuruldu notu' }),
+    });
+    const unreadRes = await fetch(`${srv.baseUrl}/api/user-notes/read`, {
+      method: 'PUT',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ canonicalId: 'tool-alpha', read: false }),
+    });
+    assert.equal(unreadRes.status, 200);
+    const unreadBody = await unreadRes.json();
+    assert.equal(unreadBody.isRead, false);
+    assert.equal(unreadBody.readAt, null);
+    assert.equal(unreadBody.entry?.status, 'installed');
+    assert.equal(unreadBody.entry?.note, 'Kuruldu notu');
+
+    // 6. Validation errors
+    const badId = await fetch(`${srv.baseUrl}/api/user-notes/read`, {
+      method: 'PUT',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ canonicalId: '../bad', read: true }),
+    });
+    assert.equal(badId.status, 400);
+
+    const badBool = await fetch(`${srv.baseUrl}/api/user-notes/read`, {
+      method: 'PUT',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ canonicalId: 'tool-alpha', read: 'true' }),
+    });
+    assert.equal(badBool.status, 400);
+  } finally {
+    ac.abort();
+    if (reader) await reader.cancel().catch(() => {});
     await srv.stop();
   }
 });

@@ -3995,17 +3995,36 @@ function renderSystemHealth(data) {
   }
 
   const startup = data.startup || {};
+  const managedByTaskScheduler = Boolean(startup.taskScheduler?.enabled);
+  const startupNote = document.getElementById('maint-startup-scheduler-note');
   if (startupToggle) {
     startupToggle.checked = Boolean(startup.enabled);
-    startupToggle.disabled = startup.platform && startup.platform !== 'win32';
+    startupToggle.disabled =
+      managedByTaskScheduler || Boolean(startup.platform && startup.platform !== 'win32');
+    startupToggle.title = managedByTaskScheduler
+      ? 'VideoRadar görevi Windows Görev Zamanlayıcı üzerinden etkin; çift kayıt oluşmaması için bu kutu kilitlidir.'
+      : '';
   }
   if (startupBadge) {
-    if (startup.enabled) {
+    if (managedByTaskScheduler) {
+      startupBadge.className = 'badge badge-ok';
+      startupBadge.textContent = 'Açık (Görev Zamanlayıcı)';
+    } else if (startup.enabled) {
       startupBadge.className = 'badge badge-ok';
       startupBadge.textContent = 'Aktif';
     } else {
       startupBadge.className = 'badge badge-neutral';
       startupBadge.textContent = 'Kapalı';
+    }
+  }
+  if (startupNote) {
+    if (managedByTaskScheduler) {
+      startupNote.textContent =
+        'VideoRadar görevi Windows Görev Zamanlayıcı üzerinden etkin. Çift başlangıç kaydı oluşmaması için eski Kayıt Defteri kutusu kilitlendi; Görev Zamanlayıcı görevine bu ekrandan dokunulmaz.';
+      startupNote.hidden = false;
+    } else {
+      startupNote.textContent = '';
+      startupNote.hidden = true;
     }
   }
 }
@@ -4029,6 +4048,15 @@ async function loadSystemHealth(showNotice = false) {
 async function toggleWindowsStartup(enabled) {
   const toggle = document.getElementById('maint-startup-toggle');
   const badge = document.getElementById('maint-startup-badge');
+  if (state.systemHealth?.startup?.taskScheduler?.enabled) {
+    if (toggle) {
+      toggle.checked = true;
+      toggle.disabled = true;
+    }
+    showToast('Başlatma Görev Zamanlayıcı üzerinden yönetiliyor; eski Kayıt Defteri kutusu kilitlidir.');
+    return;
+  }
+  let lockedByScheduler = false;
   if (toggle) toggle.disabled = true;
   try {
     const res = await fetch('/api/system/startup', {
@@ -4037,6 +4065,32 @@ async function toggleWindowsStartup(enabled) {
       body: JSON.stringify({ enabled: Boolean(enabled) }),
     });
     const data = await res.json();
+    if (data?.taskScheduler?.enabled) {
+      lockedByScheduler = true;
+      if (state.systemHealth) {
+        state.systemHealth = {
+          ...state.systemHealth,
+          startup: {
+            ...(state.systemHealth.startup || {}),
+            enabled: true,
+            method: data.method || 'task-scheduler',
+            taskScheduler: data.taskScheduler,
+          },
+        };
+        renderSystemHealth(state.systemHealth);
+      } else {
+        if (toggle) {
+          toggle.checked = true;
+          toggle.disabled = true;
+        }
+        if (badge) {
+          badge.className = 'badge badge-ok';
+          badge.textContent = 'Açık (Görev Zamanlayıcı)';
+        }
+      }
+      showToast(data.error || 'Başlatma Görev Zamanlayıcı üzerinden zaten etkin.');
+      return;
+    }
     if (!res.ok || !data.ok) throw new Error(data.error || 'Başlangıç kısayolu güncellenemedi.');
     if (toggle) toggle.checked = Boolean(data.enabled);
     if (badge) {
@@ -4052,7 +4106,11 @@ async function toggleWindowsStartup(enabled) {
     if (toggle) toggle.checked = !enabled;
     showToast(`Hata: ${err.message}`);
   } finally {
-    if (toggle) toggle.disabled = false;
+    const stillLocked =
+      lockedByScheduler ||
+      Boolean(state.systemHealth?.startup?.taskScheduler?.enabled) ||
+      Boolean(state.systemHealth?.startup?.platform && state.systemHealth.startup.platform !== 'win32');
+    if (toggle) toggle.disabled = stillLocked;
   }
 }
 
@@ -4079,7 +4137,10 @@ async function runYtDlpUpdate() {
     }
     if (data.version) {
       const ytEl = document.getElementById('health-ytdlp');
-      if (ytEl) ytEl.textContent = `Kurulu (${data.version})`;
+      if (ytEl) {
+        ytEl.textContent = `${data.version}${data.source ? ` · ${data.source}` : ''}`;
+        if (data.path) ytEl.title = data.path;
+      }
     }
     showToast(data.message || 'yt-dlp kontrol edildi.');
   } catch (err) {

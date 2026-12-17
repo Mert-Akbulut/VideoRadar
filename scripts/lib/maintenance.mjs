@@ -14,6 +14,8 @@ import { getStartupStatus } from '../startup-windows.mjs';
 
 const SAFE_ID_RE = /^[a-z0-9_-]{1,80}$/i;
 const COOKIES_STALE_DAYS = 21;
+const YT_DLP_PROBE_TIMEOUT_MS = 8000;
+const SCHTASKS_QUERY_TIMEOUT_MS = 3000;
 
 const CLI_TOOLS_TO_SCAN = [
   { name: 'node', cmd: 'node', args: ['--version'], aliases: ['node.js', 'nodejs', 'node'] },
@@ -208,8 +210,33 @@ function classifyPathSource(binPath, rootDir) {
   return 'PATH';
 }
 
-function buildWindowsToolCandidates(toolKey, { rootDir = null, config = null } = {}) {
-  const isWin = process.platform === 'win32';
+function isFileOrSymlink(filePath) {
+  try {
+    const st = fs.statSync(filePath);
+    if (st.isFile()) return true;
+  } catch {
+    // Fall back to lstat for symlinks / WinGet reparse points
+  }
+  try {
+    const lst = fs.lstatSync(filePath);
+    return lst.isFile() || lst.isSymbolicLink();
+  } catch {
+    return false;
+  }
+}
+
+export function buildWindowsToolCandidates(
+  toolKey,
+  {
+    rootDir = null,
+    config = null,
+    platform = process.platform,
+    env = process.env,
+    homeDir = os.homedir(),
+  } = {}
+) {
+  const isWin = platform === 'win32';
+  const pathDelimiter = path.delimiter;
   const exeNames =
     toolKey === 'yt-dlp'
       ? isWin ? ['yt-dlp.exe'] : ['yt-dlp']
@@ -264,12 +291,12 @@ function buildWindowsToolCandidates(toolKey, { rootDir = null, config = null } =
   }
 
   // 3. System PATH (check concrete files in PATH directories first, then bare name)
-  const pathDirs = String(process.env.PATH || '').split(path.delimiter).filter(Boolean);
+  const pathDirs = String(env?.PATH || env?.Path || '').split(pathDelimiter).filter(Boolean);
   for (const dir of pathDirs) {
     for (const exe of exeNames) {
       const full = path.join(dir, exe);
       try {
-        if (fs.existsSync(full) && fs.statSync(full).isFile()) {
+        if (isFileOrSymlink(full)) {
           pushCandidate(full, classifyPathSource(full, rootDir));
         }
       } catch {
@@ -283,9 +310,9 @@ function buildWindowsToolCandidates(toolKey, { rootDir = null, config = null } =
 
   // 4. Common Windows user installation locations
   if (isWin) {
-    const home = os.homedir();
-    const localAppData = process.env.LOCALAPPDATA || path.join(home, 'AppData', 'Local');
-    const appData = process.env.APPDATA || path.join(home, 'AppData', 'Roaming');
+    const home = homeDir || os.homedir();
+    const localAppData = env?.LOCALAPPDATA || path.join(home, 'AppData', 'Local');
+    const appData = env?.APPDATA || path.join(home, 'AppData', 'Roaming');
 
     const directDirs = [
       { dir: path.join(home, '.local', 'bin'), source: '~/.local/bin' },
@@ -298,7 +325,7 @@ function buildWindowsToolCandidates(toolKey, { rootDir = null, config = null } =
       for (const exe of exeNames) {
         const full = path.join(dir, exe);
         try {
-          if (fs.existsSync(full) && fs.statSync(full).isFile()) {
+          if (isFileOrSymlink(full)) {
             pushCandidate(full, source);
           }
         } catch {
@@ -307,7 +334,7 @@ function buildWindowsToolCandidates(toolKey, { rootDir = null, config = null } =
       }
     }
 
-    // Targeted scan inside WinGet Packages
+    // Targeted scan inside WinGet Packages (including %LOCALAPPDATA%\Microsoft\WinGet\Packages\yt-dlp*\yt-dlp.exe)
     const wingetPkgDir = path.join(localAppData, 'Microsoft', 'WinGet', 'Packages');
     if (fs.existsSync(wingetPkgDir)) {
       const pkgRe =
@@ -321,7 +348,14 @@ function buildWindowsToolCandidates(toolKey, { rootDir = null, config = null } =
       try {
         for (const ent of fs.readdirSync(wingetPkgDir, { withFileTypes: true })) {
           if (!ent.isDirectory() || !pkgRe.test(ent.name)) continue;
-          const matches = findBinariesInDir(path.join(wingetPkgDir, ent.name), fileNamesSet, { maxDepth: 3 });
+          const pkgPath = path.join(wingetPkgDir, ent.name);
+          for (const exe of exeNames) {
+            const directExe = path.join(pkgPath, exe);
+            if (isFileOrSymlink(directExe)) {
+              pushCandidate(directExe, 'WinGet');
+            }
+          }
+          const matches = findBinariesInDir(pkgPath, fileNamesSet, { maxDepth: 3 });
           for (const m of matches) pushCandidate(m, 'WinGet');
         }
       } catch {
@@ -337,7 +371,7 @@ function buildWindowsToolCandidates(toolKey, { rootDir = null, config = null } =
           if (!ent.isDirectory()) continue;
           for (const exe of exeNames) {
             const full = path.join(pyBase, ent.name, 'Scripts', exe);
-            if (fs.existsSync(full)) pushCandidate(full, 'Python');
+            if (isFileOrSymlink(full)) pushCandidate(full, 'Python');
           }
         }
       } catch {
@@ -354,7 +388,7 @@ function buildWindowsToolCandidates(toolKey, { rootDir = null, config = null } =
             if (!ent.isDirectory()) continue;
             for (const exe of exeNames) {
               const full = path.join(uvArchiveDir, ent.name, 'Scripts', exe);
-              if (fs.existsSync(full)) pushCandidate(full, 'uv cache');
+              if (isFileOrSymlink(full)) pushCandidate(full, 'uv cache');
             }
           }
         } catch {
@@ -367,8 +401,26 @@ function buildWindowsToolCandidates(toolKey, { rootDir = null, config = null } =
   return candidates;
 }
 
-export async function resolveAndProbeTool(toolKey, args, { rootDir = null, config = null, timeoutMs = 5000 } = {}) {
-  const candidates = buildWindowsToolCandidates(toolKey, { rootDir, config });
+export async function resolveAndProbeTool(
+  toolKey,
+  args,
+  {
+    rootDir = null,
+    config = null,
+    timeoutMs = null,
+    platform = process.platform,
+    env = process.env,
+    homeDir = os.homedir(),
+    probeFn = probeBinaryAt,
+  } = {}
+) {
+  const effectiveTimeoutMs =
+    Number.isFinite(Number(timeoutMs)) && Number(timeoutMs) > 0
+      ? Number(timeoutMs)
+      : toolKey === 'yt-dlp'
+        ? YT_DLP_PROBE_TIMEOUT_MS
+        : 5000;
+  const candidates = buildWindowsToolCandidates(toolKey, { rootDir, config, platform, env, homeDir });
   const toolsGroup = candidates.filter((c) => c.source === 'config' || c.source === 'yerel tools/');
   const restGroup = candidates.filter((c) => c.source !== 'config' && c.source !== 'yerel tools/');
 
@@ -376,7 +428,7 @@ export async function resolveAndProbeTool(toolKey, args, { rootDir = null, confi
   if (toolsGroup.length > 0) {
     let best = null;
     for (const cand of toolsGroup) {
-      const probe = await probeBinaryAt(cand.binPath, args, timeoutMs);
+      const probe = await probeFn(cand.binPath, args, effectiveTimeoutMs);
       if (!probe.installed) continue;
       const parsedVer = parseShortVersion(toolKey, probe.version);
       const rank = scoreParsedVersion(parsedVer);
@@ -397,7 +449,7 @@ export async function resolveAndProbeTool(toolKey, args, { rootDir = null, confi
   }
 
   for (const cand of restGroup) {
-    const probe = await probeBinaryAt(cand.binPath, args, timeoutMs);
+    const probe = await probeFn(cand.binPath, args, effectiveTimeoutMs);
     if (probe.installed) {
       return {
         installed: true,
@@ -411,6 +463,63 @@ export async function resolveAndProbeTool(toolKey, args, { rootDir = null, confi
   return { installed: false, version: null, source: null, path: null };
 }
 
+export function parseScheduledTaskXml(xmlText) {
+  const clean = String(xmlText || '').replace(/\u0000/g, '').trim();
+  if (!clean || !/<Task\b/i.test(clean)) {
+    return { valid: false, enabled: false, matchesLauncher: false };
+  }
+
+  // Windows Task Scheduler XML schema (mit/task): <Settings><Enabled> defaults to true when omitted.
+  const settingsMatch = clean.match(/<Settings\b[^>]*>([\s\S]*?)<\/Settings>/i);
+  let enabled = true;
+  if (settingsMatch) {
+    const enabledMatch = settingsMatch[1].match(/<Enabled\b[^>]*>\s*(true|false)\s*<\/Enabled>/i);
+    if (enabledMatch) {
+      enabled = enabledMatch[1].toLowerCase() === 'true';
+    }
+  } else {
+    const enabledMatch = clean.match(/<Enabled\b[^>]*>\s*(true|false)\s*<\/Enabled>/i);
+    if (enabledMatch) {
+      enabled = enabledMatch[1].toLowerCase() === 'true';
+    }
+  }
+
+  const actionsMatch = clean.match(/<Actions\b[^>]*>([\s\S]*?)<\/Actions>/i);
+  const matchesLauncher = Boolean(actionsMatch && /web[\\/]+server\.mjs/i.test(actionsMatch[1]));
+
+  return { valid: true, enabled, matchesLauncher };
+}
+
+export async function probeScheduledTaskStartup({
+  taskName = 'VideoRadar',
+  platform = process.platform,
+  timeoutMs = SCHTASKS_QUERY_TIMEOUT_MS,
+  execFn = execFileSafe,
+} = {}) {
+  const cleanTaskName = String(taskName || 'VideoRadar').trim() || 'VideoRadar';
+  if (platform !== 'win32') {
+    return { exists: false, enabled: false, matchesLauncher: false, taskName: cleanTaskName };
+  }
+  try {
+    const res = await execFn('schtasks.exe', ['/Query', '/TN', cleanTaskName, '/XML'], timeoutMs);
+    if (!res || res.code !== 0) {
+      return { exists: false, enabled: false, matchesLauncher: false, taskName: cleanTaskName };
+    }
+    const parsed = parseScheduledTaskXml(res.stdout);
+    if (!parsed.valid) {
+      return { exists: false, enabled: false, matchesLauncher: false, taskName: cleanTaskName };
+    }
+    return {
+      exists: true,
+      enabled: parsed.enabled,
+      matchesLauncher: parsed.matchesLauncher,
+      taskName: cleanTaskName,
+    };
+  } catch {
+    return { exists: false, enabled: false, matchesLauncher: false, taskName: cleanTaskName };
+  }
+}
+
 export async function collectSystemHealth({
   rootDir,
   config = null,
@@ -419,11 +528,21 @@ export async function collectSystemHealth({
   logsDir,
   cookiesFilePath,
   startupDir = null,
+  platform = process.platform,
+  env = process.env,
+  homeDir = os.homedir(),
+  probeFn = probeBinaryAt,
+  startupStatusFn = getStartupStatus,
+  scheduledTaskProbeFn = probeScheduledTaskStartup,
 }) {
-  const [ytDlpProbe, ffmpegProbe, galleryDlDirect] = await Promise.all([
-    resolveAndProbeTool('yt-dlp', ['--version'], { rootDir, config, timeoutMs: 5000 }),
-    resolveAndProbeTool('ffmpeg', ['-version'], { rootDir, config, timeoutMs: 5000 }),
-    resolveAndProbeTool('gallery-dl', ['--version'], { rootDir, config, timeoutMs: 5000 }),
+  const toolOpts = { rootDir, config, platform, env, homeDir, probeFn };
+  const [ytDlpProbe, ffmpegProbe, galleryDlDirect, scheduledTask] = await Promise.all([
+    resolveAndProbeTool('yt-dlp', ['--version'], { ...toolOpts, timeoutMs: YT_DLP_PROBE_TIMEOUT_MS }),
+    resolveAndProbeTool('ffmpeg', ['-version'], { ...toolOpts, timeoutMs: 5000 }),
+    resolveAndProbeTool('gallery-dl', ['--version'], { ...toolOpts, timeoutMs: 5000 }),
+    Promise.resolve()
+      .then(() => scheduledTaskProbeFn({ taskName: 'VideoRadar', platform }))
+      .catch(() => ({ exists: false, enabled: false, matchesLauncher: false, taskName: 'VideoRadar' })),
   ]);
 
   let galleryDlResult;
@@ -436,7 +555,7 @@ export async function collectSystemHealth({
       path: galleryDlDirect.path,
     };
   } else {
-    const uvxProbe = await resolveAndProbeTool('uvx', ['--version'], { rootDir, config, timeoutMs: 5000 });
+    const uvxProbe = await resolveAndProbeTool('uvx', ['--version'], { ...toolOpts, timeoutMs: 5000 });
     if (uvxProbe.installed) {
       galleryDlResult = {
         installed: true,
@@ -499,12 +618,26 @@ export async function collectSystemHealth({
     }
   }
 
-  let startup = { installed: false, platform: process.platform, launcherExists: false };
+  let startup = { installed: false, platform, launcherExists: false };
   try {
-    startup = getStartupStatus({ startupDir });
+    startup = startupStatusFn({ startupDir });
   } catch (err) {
     startup.error = err.message;
   }
+
+  const registryEnabled = Boolean(startup.installed);
+  const taskSchedulerEnabled = Boolean(scheduledTask?.enabled);
+  const startupEnabled = registryEnabled || taskSchedulerEnabled;
+  const startupMatchesLauncher = Boolean(
+    startup.matchesLauncher || (taskSchedulerEnabled && scheduledTask?.matchesLauncher)
+  );
+  const startupMethod = taskSchedulerEnabled
+    ? registryEnabled
+      ? 'both'
+      : 'task-scheduler'
+    : registryEnabled
+      ? 'registry'
+      : 'none';
 
   return {
     checkedAt: new Date().toISOString(),
@@ -536,17 +669,40 @@ export async function collectSystemHealth({
     },
     cookies,
     startup: {
-      enabled: Boolean(startup.installed),
-      matchesLauncher: Boolean(startup.matchesLauncher),
+      enabled: startupEnabled,
+      matchesLauncher: startupMatchesLauncher,
       launcherExists: Boolean(startup.launcherExists),
       shortcutPath: startup.shortcutPath || null,
-      platform: startup.platform || process.platform,
+      platform: startup.platform || platform,
+      method: startupMethod,
+      registryEnabled,
+      taskScheduler: {
+        exists: Boolean(scheduledTask?.exists),
+        enabled: taskSchedulerEnabled,
+        taskName: scheduledTask?.taskName || 'VideoRadar',
+      },
     },
   };
 }
 
-export async function updateYtDlp({ rootDir = null, config = null } = {}) {
-  const found = await resolveAndProbeTool('yt-dlp', ['--version'], { rootDir, config, timeoutMs: 5000 });
+export async function updateYtDlp({
+  rootDir = null,
+  config = null,
+  platform = process.platform,
+  env = process.env,
+  homeDir = os.homedir(),
+  probeFn = probeBinaryAt,
+  execFn = execFileSafe,
+} = {}) {
+  const found = await resolveAndProbeTool('yt-dlp', ['--version'], {
+    rootDir,
+    config,
+    timeoutMs: YT_DLP_PROBE_TIMEOUT_MS,
+    platform,
+    env,
+    homeDir,
+    probeFn,
+  });
   if (!found.installed || !found.path) {
     return {
       ok: false,
@@ -554,13 +710,14 @@ export async function updateYtDlp({ rootDir = null, config = null } = {}) {
       message: 'yt-dlp bulunamadı. Kurmak için "winget install yt-dlp.yt-dlp" çalıştırabilirsiniz.',
       version: null,
       source: null,
+      path: null,
       output: '',
     };
   }
 
   let res;
   try {
-    res = await execFileSafe(found.path, ['-U'], 45000);
+    res = await execFn(found.path, ['-U'], 45000);
   } catch (err) {
     return {
       ok: false,
@@ -568,13 +725,14 @@ export async function updateYtDlp({ rootDir = null, config = null } = {}) {
       message: `yt-dlp güncelleme çalıştırılamadı: ${err.message || err}`,
       version: found.version,
       source: found.source,
+      path: found.path,
       output: '',
     };
   }
 
   const combined = `${res.stdout || ''}\n${res.stderr || ''}`.trim();
   const tailOutput = combined.slice(-600);
-  const currentProbe = await probeBinaryAt(found.path, ['--version'], 5000);
+  const currentProbe = await probeFn(found.path, ['--version'], YT_DLP_PROBE_TIMEOUT_MS);
   const currentVersion = parseShortVersion('yt-dlp', currentProbe.version) || found.version;
 
   if (isSocketPermissionError(combined)) {
@@ -583,6 +741,8 @@ export async function updateYtDlp({ rootDir = null, config = null } = {}) {
       status: 'blocked',
       message: SOCKET_PERMISSION_BLOCKED_MESSAGE,
       version: currentVersion,
+      source: found.source,
+      path: found.path,
       output: tailOutput,
     };
   }
@@ -593,6 +753,8 @@ export async function updateYtDlp({ rootDir = null, config = null } = {}) {
       status: 'up_to_date',
       message: `yt-dlp zaten en güncel sürümde${currentVersion ? ` (${currentVersion})` : ''}.`,
       version: currentVersion,
+      source: found.source,
+      path: found.path,
       output: tailOutput,
     };
   }
@@ -611,6 +773,8 @@ export async function updateYtDlp({ rootDir = null, config = null } = {}) {
       status: 'managed_externally',
       message: `yt-dlp paket yöneticisi ile kurulmuş; kendi kendini güncelleyemez. Terminalde "${hint}" komutunu çalıştırın.`,
       version: currentVersion,
+      source: found.source,
+      path: found.path,
       output: tailOutput,
     };
   }
@@ -625,6 +789,8 @@ export async function updateYtDlp({ rootDir = null, config = null } = {}) {
       status: 'updated',
       message: `yt-dlp güncellendi${currentVersion ? ` (${currentVersion})` : ''}.`,
       version: currentVersion,
+      source: found.source,
+      path: found.path,
       output: tailOutput,
     };
   }
@@ -635,6 +801,8 @@ export async function updateYtDlp({ rootDir = null, config = null } = {}) {
       status: 'updated',
       message: `yt-dlp güncellemesi uygulandı${currentVersion ? ` (${currentVersion})` : ''}.`,
       version: currentVersion,
+      source: found.source,
+      path: found.path,
       output: tailOutput,
     };
   }
@@ -645,6 +813,8 @@ export async function updateYtDlp({ rootDir = null, config = null } = {}) {
       status: 'ok',
       message: `yt-dlp güncelleme denetimi tamamlandı${currentVersion ? ` (${currentVersion})` : ''}.`,
       version: currentVersion,
+      source: found.source,
+      path: found.path,
       output: tailOutput,
     };
   }
@@ -654,6 +824,8 @@ export async function updateYtDlp({ rootDir = null, config = null } = {}) {
     status: 'error',
     message: `yt-dlp güncellenemedi (çıkış kodu ${res.code}). Paket yöneticisi kullanıyorsanız "winget upgrade yt-dlp.yt-dlp" veya "pip install -U yt-dlp" deneyin.`,
     version: currentVersion,
+    source: found.source,
+    path: found.path,
     output: tailOutput,
   };
 }

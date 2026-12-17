@@ -44,6 +44,7 @@ import {
   buildCleanBackupZip,
   buildLibraryMarkdownExport,
   collectSystemHealth,
+  probeScheduledTaskStartup,
   scanEnvironmentForProfile,
   updateYtDlp,
 } from '../scripts/lib/maintenance.mjs';
@@ -2434,6 +2435,21 @@ const server = http.createServer(async (req, res) => {
         return sendJson(res, 400, { error: 'enabled alanı boolean olmalıdır.' });
       }
       try {
+        const scheduledTask = await probeScheduledTaskStartup();
+        if (scheduledTask.enabled) {
+          return sendJson(res, 409, {
+            ok: false,
+            error:
+              'VideoRadar görevi Windows Görev Zamanlayıcı üzerinden zaten etkin; çift başlangıç kaydı oluşmaması için Kayıt Defteri başlangıç ayarı kilitlidir.',
+            enabled: true,
+            method: 'task-scheduler',
+            taskScheduler: {
+              exists: true,
+              enabled: true,
+              taskName: scheduledTask.taskName || 'VideoRadar',
+            },
+          });
+        }
         const result = body.enabled ? installStartupShortcut() : uninstallStartupShortcut();
         return sendJson(res, 200, {
           ok: Boolean(result.ok),

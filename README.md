@@ -1,6 +1,6 @@
 # VideoRadar
 
-Link: [CANLI_LINK_BURAYA]
+Link: https://childhood-shingle-gibberish.ngrok-free.dev
 Hazırlayan: Mert Akbulut
 
 ## Fikir

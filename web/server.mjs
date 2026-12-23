@@ -87,6 +87,109 @@ const DISABLE_TELEGRAM =
   process.env.VIDEORADAR_DISABLE_TELEGRAM === '1' ||
   process.env.VIDEORADAR_DISABLE_TELEGRAM === 'true';
 
+function parseEnvBool(raw) {
+  const normalized = String(raw || '').trim().toLowerCase();
+  return normalized === '1' || normalized === 'true';
+}
+
+function parsePositiveInt(raw, fallback) {
+  const text = String(raw ?? '').trim();
+  if (!/^\d+$/.test(text)) return fallback;
+  const num = Number(text);
+  if (!Number.isSafeInteger(num) || num < 1) return fallback;
+  return num;
+}
+
+const DEMO_MODE = parseEnvBool(process.env.VIDEORADAR_DEMO_MODE);
+const DEMO_MAX_SCANS = parsePositiveInt(process.env.VIDEORADAR_DEMO_MAX_SCANS, 5);
+const DEMO_MAX_CONCURRENT_JOBS = 2;
+let demoUsedScans = 0;
+let demoInFlightChats = 0;
+
+function getDemoModeState() {
+  if (!DEMO_MODE) {
+    return {
+      enabled: false,
+      usedScans: 0,
+      maxScans: DEMO_MAX_SCANS,
+      remainingScans: DEMO_MAX_SCANS,
+    };
+  }
+  return {
+    enabled: true,
+    usedScans: demoUsedScans,
+    maxScans: DEMO_MAX_SCANS,
+    remainingScans: Math.max(0, DEMO_MAX_SCANS - demoUsedScans),
+  };
+}
+
+function getDemoActiveJobCount() {
+  let count = demoInFlightChats;
+  for (const job of activeJobs.values()) {
+    if (job.stage !== 'done' && job.stage !== 'error') {
+      count++;
+    }
+  }
+  return count;
+}
+
+function buildDemoQuotaExceededMessage() {
+  return `Canlı demo tarama kotası doldu (${demoUsedScans}/${DEMO_MAX_SCANS}). Mevcut arşiv ve raporları incelemeye devam edebilirsiniz.`;
+}
+
+function checkDemoScanCapacity(requestedCount = 1) {
+  if (!DEMO_MODE) return { allowed: true };
+  const count = Math.max(1, Number(requestedCount) || 1);
+  const remaining = Math.max(0, DEMO_MAX_SCANS - demoUsedScans);
+  if (remaining <= 0) {
+    return {
+      allowed: false,
+      status: 429,
+      code: 'DEMO_QUOTA_EXCEEDED',
+      error: buildDemoQuotaExceededMessage(),
+    };
+  }
+  if (count > remaining) {
+    return {
+      allowed: false,
+      status: 429,
+      code: 'DEMO_QUOTA_INSUFFICIENT',
+      error: `Canlı demo tarama kotası yetersiz (kalan: ${remaining}/${DEMO_MAX_SCANS}). Tek seferde en fazla ${remaining} içerik gönderebilirsiniz.`,
+    };
+  }
+  const inFlight = getDemoActiveJobCount();
+  if (inFlight + count > DEMO_MAX_CONCURRENT_JOBS) {
+    return {
+      allowed: false,
+      status: 429,
+      code: 'DEMO_CONCURRENCY_LIMIT',
+      error: `Demo modunda aynı anda en fazla ${DEMO_MAX_CONCURRENT_JOBS} canlı analiz işlenebilir. Mevcut işlerin tamamlanmasını bekleyin.`,
+    };
+  }
+  return { allowed: true };
+}
+
+function consumeDemoScanQuota(count = 1) {
+  if (!DEMO_MODE) return;
+  demoUsedScans += Math.max(1, Number(count) || 1);
+  broadcast('demo', getDemoModeState());
+}
+
+function sendDemoForbidden(res, error = 'Bu işlem demo modunda devre dışıdır.') {
+  return sendJson(res, 403, {
+    error,
+    demoMode: getDemoModeState(),
+  });
+}
+
+function sendDemoQuotaError(res, checkResult) {
+  return sendJson(res, checkResult.status || 429, {
+    error: checkResult.error,
+    code: checkResult.code,
+    demoMode: getDemoModeState(),
+  });
+}
+
 fs.mkdirSync(INBOX_DIR, { recursive: true });
 fs.mkdirSync(REPORTS_DIR, { recursive: true });
 fs.mkdirSync(UPLOADS_DIR, { recursive: true });
@@ -1540,7 +1643,10 @@ function buildUrlVideoId(url, sourceType) {
   return sanitizeId(`${prefix}_${shortHash}`);
 }
 
-function submitUrlsToQueue(rawUrls, { force = false, options = {} } = {}) {
+function submitUrlsToQueue(
+  rawUrls,
+  { force = false, options = {}, checkCapacity = null, onAccepted = null } = {}
+) {
   const cleanedUrls = (Array.isArray(rawUrls) ? rawUrls : []).map((s) => String(s || '').trim()).filter(Boolean);
   const validUrls = [];
   const invalidUrls = [];
@@ -1564,6 +1670,7 @@ function submitUrlsToQueue(rawUrls, { force = false, options = {} } = {}) {
 
   const startedJobs = [];
   const duplicates = [];
+  const toSpawn = [];
   const seenInBatch = new Set();
 
   for (const url of validUrls) {
@@ -1589,16 +1696,38 @@ function submitUrlsToQueue(rawUrls, { force = false, options = {} } = {}) {
 
     const sourceType = detectSourceType(url);
     const videoId = buildUrlVideoId(url, sourceType);
+    toSpawn.push({ url, sourceType, videoId });
+  }
+
+  if (toSpawn.length > 0 && typeof checkCapacity === 'function') {
+    const capacity = checkCapacity(toSpawn.length);
+    if (!capacity.allowed) {
+      return {
+        jobs: [],
+        duplicates,
+        invalidUrls,
+        blockedUrls,
+        validUrls,
+        quotaError: capacity,
+      };
+    }
+  }
+
+  if (toSpawn.length > 0 && typeof onAccepted === 'function') {
+    onAccepted(toSpawn.length);
+  }
+
+  for (const item of toSpawn) {
     const job = spawnFullAnalysisJob({
-      input: url,
-      videoId,
-      sourceType,
+      input: item.url,
+      videoId: item.videoId,
+      sourceType: item.sourceType,
       options,
     });
     startedJobs.push(job);
   }
 
-  return { jobs: startedJobs, duplicates, invalidUrls, blockedUrls, validUrls };
+  return { jobs: startedJobs, duplicates, invalidUrls, blockedUrls, validUrls, quotaError: null };
 }
 
 function resolveImageExt(filePath = '', fileName = '', mimeType = '') {
@@ -2215,6 +2344,7 @@ const server = http.createServer(async (req, res) => {
           model: config.asr.model,
           useGpu: config.asr.useGpu,
         },
+        demoMode: getDemoModeState(),
       });
     }
 
@@ -2222,6 +2352,13 @@ const server = http.createServer(async (req, res) => {
     if (req.method === 'GET' && pathname === '/api/library/chats') {
       const store = readLibraryChatStore();
       if (store.sessions.length === 0) {
+        if (DEMO_MODE) {
+          const fresh = createEmptyChatSession('all');
+          return sendJson(res, 200, {
+            activeSessionId: fresh.id,
+            sessions: [fresh],
+          });
+        }
         const { store: createdStore } = await mutateLibraryChatStore((s) => {
           if (s.sessions.length === 0) {
             const fresh = createEmptyChatSession('all');
@@ -2235,6 +2372,9 @@ const server = http.createServer(async (req, res) => {
     }
 
     if (req.method === 'POST' && pathname === '/api/library/chats') {
+      if (DEMO_MODE) {
+        return sendDemoForbidden(res, 'Demo modunda yeni kalıcı sohbet oturumu oluşturulamaz.');
+      }
       const body = await readJsonBody(req, 1024 * 16).catch(() => ({}));
       const scope = normalizeChatScope(body.scope);
       const { store, session } = await mutateLibraryChatStore((s) => {
@@ -2251,6 +2391,9 @@ const server = http.createServer(async (req, res) => {
     }
 
     if ((req.method === 'PATCH' || req.method === 'DELETE') && pathname.startsWith('/api/library/chats/')) {
+      if (DEMO_MODE) {
+        return sendDemoForbidden(res, 'Demo modunda sohbet geçmişi değiştirilemez veya silinemez.');
+      }
       const sessionId = decodeURIComponent(pathname.slice('/api/library/chats/'.length)).trim();
       if (!SAFE_ID_RE.test(sessionId) || FORBIDDEN_OBJECT_KEYS.has(sessionId)) {
         return sendJson(res, 400, { error: 'Geçersiz sohbet oturumu kimliği.' });
@@ -2367,6 +2510,15 @@ const server = http.createServer(async (req, res) => {
             ]
           : cleanMessages;
 
+      if (DEMO_MODE) {
+        const capacity = checkDemoScanCapacity(1);
+        if (!capacity.allowed) {
+          return sendDemoQuotaError(res, capacity);
+        }
+        consumeDemoScanQuota(1);
+        demoInFlightChats++;
+      }
+
       const abortController = new AbortController();
       const onResClose = () => {
         if (!res.writableEnded) {
@@ -2417,6 +2569,32 @@ const server = http.createServer(async (req, res) => {
           scope: answer.scope || scope,
         };
 
+        if (DEMO_MODE) {
+          const baseSession = existingSession
+            ? { ...existingSession, messages: [...existingSession.messages] }
+            : createEmptyChatSession(scope);
+          baseSession.scope = answer.scope || scope;
+          if (!baseSession.messages.length || baseSession.title === DEFAULT_CHAT_TITLE) {
+            baseSession.title = deriveChatTitleFromQuestion(latestUserText);
+          }
+          baseSession.messages.push(userMsgRecord, assistantMsgRecord);
+          if (baseSession.messages.length > MAX_MESSAGES_PER_SESSION) {
+            baseSession.messages = baseSession.messages.slice(-MAX_MESSAGES_PER_SESSION);
+          }
+          baseSession.updatedAt = assistantMsgRecord.createdAt;
+          const transientSessions = existingSession
+            ? preStore.sessions.map((item) => (item.id === baseSession.id ? baseSession : item))
+            : [baseSession, ...preStore.sessions];
+          return sendJson(res, 200, {
+            ...answer,
+            sessionId: baseSession.id,
+            session: baseSession,
+            sessions: transientSessions,
+            activeSessionId: baseSession.id,
+            demoMode: getDemoModeState(),
+          });
+        }
+
         const { store: updatedStore, session: persistedSession } = await mutateLibraryChatStore((s) => {
           let target = requestedSessionId
             ? s.sessions.find((item) => item.id === requestedSessionId)
@@ -2447,11 +2625,17 @@ const server = http.createServer(async (req, res) => {
         });
       } finally {
         res.off('close', onResClose);
+        if (DEMO_MODE) {
+          demoInFlightChats = Math.max(0, demoInFlightChats - 1);
+        }
       }
     }
 
     // Tool-level Read / Unread PUT (persisted in data/user-notes.json without overwriting status or note)
     if (req.method === 'PUT' && pathname === '/api/user-notes/read') {
+      if (DEMO_MODE) {
+        return sendDemoForbidden(res, 'Demo modunda okundu durumu değiştirilemez.');
+      }
       const body = await readJsonBody(req, 1024 * 8);
       const rawId = typeof body.canonicalId === 'string' ? body.canonicalId.trim() : '';
       if (!isValidCanonicalId(rawId)) {
@@ -2487,6 +2671,9 @@ const server = http.createServer(async (req, res) => {
 
     // Personal Status & Short Note PUT (stored in data/user-notes.json by canonicalId)
     if (req.method === 'PUT' && pathname === '/api/user-notes') {
+      if (DEMO_MODE) {
+        return sendDemoForbidden(res, 'Demo modunda kişisel not ve durumlar değiştirilemez.');
+      }
       const body = await readJsonBody(req, 1024 * 16);
       const rawId = typeof body.canonicalId === 'string' ? body.canonicalId.trim() : '';
       if (!isValidCanonicalId(rawId)) {
@@ -2535,6 +2722,9 @@ const server = http.createServer(async (req, res) => {
 
     // Profile GET / PUT
     if (req.method === 'GET' && pathname === '/api/profile') {
+      if (DEMO_MODE) {
+        return sendDemoForbidden(res, 'Demo modunda kişisel profil görüntülenemez.');
+      }
       const content = fs.existsSync(PROFILE_PATH) ? fs.readFileSync(PROFILE_PATH, 'utf8') : '';
       return sendJson(res, 200, {
         path: 'videoradar.profile.md',
@@ -2544,6 +2734,9 @@ const server = http.createServer(async (req, res) => {
     }
 
     if (req.method === 'PUT' && pathname === '/api/profile') {
+      if (DEMO_MODE) {
+        return sendDemoForbidden(res, 'Demo modunda kişisel profil değiştirilemez.');
+      }
       const body = await readJsonBody(req, 1024 * 128);
       if (typeof body.content !== 'string') {
         return sendJson(res, 400, { error: 'Geçerli metin içeriği gerekli.' });
@@ -2558,6 +2751,9 @@ const server = http.createServer(async (req, res) => {
 
     // Read-only Environment Scan vs videoradar.profile.md (NEVER writes profile file)
     if (req.method === 'POST' && pathname === '/api/profile/scan') {
+      if (DEMO_MODE) {
+        return sendDemoForbidden(res, 'Demo modunda ortam taraması devre dışıdır.');
+      }
       const body = await readJsonBody(req, 1024 * 128).catch(() => ({}));
       const profileContent =
         typeof body.content === 'string'
@@ -2571,6 +2767,9 @@ const server = http.createServer(async (req, res) => {
 
     // System Health (yt-dlp, gallery-dl/uvx, ffmpeg, disk usage, cookies age, Windows startup)
     if (req.method === 'GET' && pathname === '/api/system/health') {
+      if (DEMO_MODE) {
+        return sendDemoForbidden(res, 'Demo modunda sistem sağlığı ve yerel araç bilgileri gizlidir.');
+      }
       const health = await collectSystemHealth({
         rootDir: DATA_ROOT_DIR,
         config,
@@ -2584,6 +2783,9 @@ const server = http.createServer(async (req, res) => {
 
     // Toggle Windows Startup silent shortcut (no admin required)
     if (req.method === 'POST' && pathname === '/api/system/startup') {
+      if (DEMO_MODE) {
+        return sendDemoForbidden(res, 'Demo modunda başlangıç ayarları değiştirilemez.');
+      }
       const body = await readJsonBody(req, 1024 * 8);
       if (typeof body.enabled !== 'boolean') {
         return sendJson(res, 400, { error: 'enabled alanı boolean olmalıdır.' });
@@ -2620,6 +2822,9 @@ const server = http.createServer(async (req, res) => {
 
     // Safe yt-dlp -U updater
     if (req.method === 'POST' && pathname === '/api/system/update-ytdlp') {
+      if (DEMO_MODE) {
+        return sendDemoForbidden(res, 'Demo modunda yt-dlp güncellemesi devre dışıdır.');
+      }
       if (ytDlpUpdateInFlight) {
         return sendJson(res, 409, { ok: false, error: 'yt-dlp güncellemesi zaten devam ediyor.' });
       }
@@ -2634,6 +2839,9 @@ const server = http.createServer(async (req, res) => {
 
     // Clean Backup ZIP Export (STRICTLY excludes secrets.json, cookies.txt, inbox/, logs/)
     if (req.method === 'GET' && pathname === '/api/export/backup.zip') {
+      if (DEMO_MODE) {
+        return sendDemoForbidden(res, 'Demo modunda yedek indirme devre dışıdır.');
+      }
       const { buffer, filename } = await buildCleanBackupZip({
         rootDir: ROOT_DIR,
         reportsDir: REPORTS_DIR,
@@ -2672,6 +2880,9 @@ const server = http.createServer(async (req, res) => {
 
     // Bulk Delete Reports & Inbox Packages (never touches data/user-notes.json)
     if (req.method === 'POST' && pathname === '/api/reports/bulk-delete') {
+      if (DEMO_MODE) {
+        return sendDemoForbidden(res, 'Demo modunda rapor silme devre dışıdır.');
+      }
       const body = await readJsonBody(req, 1024 * 64);
       const rawIds = Array.isArray(body.reportIds) ? body.reportIds : [];
       if (rawIds.length === 0) {
@@ -2721,6 +2932,9 @@ const server = http.createServer(async (req, res) => {
 
     // Single Report Delete (never touches data/user-notes.json)
     if (req.method === 'DELETE' && pathname.startsWith('/api/reports/')) {
+      if (DEMO_MODE) {
+        return sendDemoForbidden(res, 'Demo modunda rapor silme devre dışıdır.');
+      }
       const videoId = pathname.slice('/api/reports/'.length);
       if (!SAFE_ID_RE.test(videoId)) {
         return sendJson(res, 400, { error: 'Geçersiz rapor ID.' });
@@ -2745,6 +2959,9 @@ const server = http.createServer(async (req, res) => {
     const reportReadMatch =
       req.method === 'PUT' ? pathname.match(/^\/api\/reports\/([^/]+)\/read$/) : null;
     if (reportReadMatch) {
+      if (DEMO_MODE) {
+        return sendDemoForbidden(res, 'Demo modunda okundu durumu değiştirilemez.');
+      }
       let videoId;
       try {
         videoId = decodeURIComponent(reportReadMatch[1]);
@@ -2848,11 +3065,17 @@ const server = http.createServer(async (req, res) => {
 
     // Integrations GET (sanitized — NEVER returns plaintext botToken)
     if (req.method === 'GET' && pathname === '/api/integrations') {
+      if (DEMO_MODE) {
+        return sendDemoForbidden(res, 'Demo modunda entegrasyon ve çerez ayarları gizlidir.');
+      }
       return sendJson(res, 200, buildIntegrationsPayload());
     }
 
     // Telegram Bot settings PUT
     if (req.method === 'PUT' && pathname === '/api/integrations/telegram') {
+      if (DEMO_MODE) {
+        return sendDemoForbidden(res, 'Demo modunda Telegram ayarları değiştirilemez.');
+      }
       const body = await readJsonBody(req, 1024 * 16);
       const current = readSecrets(ROOT_DIR);
 
@@ -2905,6 +3128,9 @@ const server = http.createServer(async (req, res) => {
 
     // Browser Cookies settings & Netscape cookies.txt upload/delete PUT
     if (req.method === 'PUT' && pathname === '/api/integrations/cookies') {
+      if (DEMO_MODE) {
+        return sendDemoForbidden(res, 'Demo modunda çerez ayarları değiştirilemez.');
+      }
       const body = await readJsonBody(req, 1024 * 1024 * 2 + 16384);
       const current = readSecrets(ROOT_DIR);
 
@@ -2974,6 +3200,11 @@ const server = http.createServer(async (req, res) => {
       const cleanedCandidates = (Array.isArray(rawInputs) ? rawInputs : [])
         .map((s) => String(s || '').trim())
         .filter(Boolean);
+
+      if (DEMO_MODE && cleanedCandidates.length > 0 && demoUsedScans >= DEMO_MAX_SCANS) {
+        return sendDemoQuotaError(res, checkDemoScanCapacity(1));
+      }
+
       const safeInputs = [];
       const preRejectedInvalid = [];
       const blockedReasons = [];
@@ -2997,11 +3228,18 @@ const server = http.createServer(async (req, res) => {
         duplicates,
         invalidUrls: queueInvalidUrls,
         validUrls,
+        quotaError,
       } = submitUrlsToQueue(safeInputs, {
         force,
         options,
+        checkCapacity: DEMO_MODE ? checkDemoScanCapacity : null,
+        onAccepted: DEMO_MODE ? consumeDemoScanQuota : null,
       });
       const invalidUrls = [...preRejectedInvalid, ...queueInvalidUrls];
+
+      if (quotaError) {
+        return sendDemoQuotaError(res, quotaError);
+      }
 
       if (validUrls.length === 0) {
         const errorMsg =
@@ -3017,11 +3255,20 @@ const server = http.createServer(async (req, res) => {
         job: startedJobs[0] || null,
         duplicates,
         invalidUrls,
+        ...(DEMO_MODE ? { demoMode: getDemoModeState() } : {}),
       });
     }
 
     // Upload local video file -> auto queued agy
     if (req.method === 'POST' && pathname === '/api/extract/upload') {
+      if (DEMO_MODE) {
+        const capacity = checkDemoScanCapacity(1);
+        if (!capacity.allowed) {
+          req.resume();
+          return sendDemoQuotaError(res, capacity);
+        }
+      }
+
       const rawName = decodeURIComponent(String(req.headers['x-filename'] || 'video.mp4'));
       const ext = path.extname(rawName).toLowerCase() || '.mp4';
       if (!ALLOWED_VIDEO_EXTS.has(ext)) {
@@ -3060,6 +3307,15 @@ const server = http.createServer(async (req, res) => {
         return sendJson(res, 400, { error: 'Boş dosya yüklendi.' });
       }
 
+      if (DEMO_MODE) {
+        const capacityAfterUpload = checkDemoScanCapacity(1);
+        if (!capacityAfterUpload.allowed) {
+          fs.rmSync(tempFile, { force: true });
+          return sendDemoQuotaError(res, capacityAfterUpload);
+        }
+        consumeDemoScanQuota(1);
+      }
+
       const job = spawnFullAnalysisJob({
         input: tempFile,
         videoId,
@@ -3073,7 +3329,11 @@ const server = http.createServer(async (req, res) => {
         },
       });
 
-      return sendJson(res, 202, { ok: true, job });
+      return sendJson(res, 202, {
+        ok: true,
+        job,
+        ...(DEMO_MODE ? { demoMode: getDemoModeState() } : {}),
+      });
     }
 
     // Re-analyze an existing inbox entry
@@ -3084,9 +3344,21 @@ const server = http.createServer(async (req, res) => {
         return sendJson(res, 404, { error: 'Bu içerik henüz ön işlemeden geçmemiş.' });
       }
       const body = await readJsonBody(req).catch(() => ({}));
+      if (DEMO_MODE) {
+        const capacity = checkDemoScanCapacity(1);
+        if (!capacity.allowed) {
+          return sendDemoQuotaError(res, capacity);
+        }
+        consumeDemoScanQuota(1);
+      }
       const mode = resolveAnalysisMode(body.analysisMode);
       const job = enqueueStandaloneAgyJob(videoId, mode);
-      return sendJson(res, 202, { ok: true, command: `/video-factcheck ${videoId}`, job });
+      return sendJson(res, 202, {
+        ok: true,
+        command: `/video-factcheck ${videoId}`,
+        job,
+        ...(DEMO_MODE ? { demoMode: getDemoModeState() } : {}),
+      });
     }
 
     // Static assets
@@ -3214,7 +3486,12 @@ server.listen(PORT, HOST, () => {
   console.log(`  Profil   : ${PROFILE_PATH}`);
   console.log(`  ASR      : ${config.asr.provider} (${config.asr.model})`);
   console.log(`  Çerez    : ${cookieSettings.mode}${cookieSettings.mode === 'browser' ? ` (${cookieSettings.browser})` : cookieSettings.mode === 'file' ? ` (${cookieSettings.hasCookiesFile ? 'hazır' : 'dosya yok'})` : ''}`);
-  if (!DISABLE_TELEGRAM && secrets.telegram.enabled && secrets.telegram.botToken) {
+  if (DEMO_MODE) {
+    console.log(
+      `  Demo Modu: AÇIK (Kota: ${DEMO_MAX_SCANS} tarama · Maks. ${DEMO_MAX_CONCURRENT_JOBS} eşzamanlı iş · Yönetim uçları kilitli · Telegram kapalı)`
+    );
+  }
+  if (!DISABLE_TELEGRAM && !DEMO_MODE && secrets.telegram.enabled && secrets.telegram.botToken) {
     telegramBot.reconfigure(secrets.telegram);
   }
 });

@@ -40,7 +40,7 @@ function rawHttpGet(baseUrl, rawPath) {
   });
 }
 
-async function startIsolatedServer({ seedFn = null } = {}) {
+async function startIsolatedServer({ seedFn = null, extraEnv = {} } = {}) {
   const tempDataRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'videoradar-server-test-'));
   if (typeof seedFn === 'function') {
     seedFn(tempDataRoot);
@@ -53,7 +53,9 @@ async function startIsolatedServer({ seedFn = null } = {}) {
       PORT: '0',
       VIDEORADAR_SILENT: '0',
       VIDEORADAR_DISABLE_TELEGRAM: '1',
+      VIDEORADAR_DEMO_MODE: '0',
       VIDEORADAR_DATA_ROOT: tempDataRoot,
+      ...extraEnv,
     },
     stdio: ['ignore', 'pipe', 'pipe'],
   });
@@ -74,6 +76,9 @@ async function startIsolatedServer({ seedFn = null } = {}) {
         if (match) {
           clearTimeout(timer);
           child.stdout.off('data', onStdout);
+          child.stdout.on('data', (restChunk) => {
+            stdout += restChunk.toString('utf8');
+          });
           child.off('exit', onEarlyExit);
           child.off('error', onError);
           resolve(match[0]);
@@ -132,7 +137,13 @@ async function startIsolatedServer({ seedFn = null } = {}) {
     }
   };
 
-  return { baseUrl, child, stop };
+  return {
+    baseUrl,
+    child,
+    tempDataRoot,
+    getStdout: () => stdout,
+    stop,
+  };
 }
 
 test('web/server.mjs HTTP static serving, path traversal guard, read-only GET APIs, error resilience, and SSE', async () => {
@@ -173,6 +184,12 @@ test('web/server.mjs HTTP static serving, path traversal guard, read-only GET AP
     assert.ok(Array.isArray(overview.channels));
     assert.ok(overview.queueStats && typeof overview.queueStats === 'object');
     assert.ok(overview.asrConfig && typeof overview.asrConfig.provider === 'string');
+    assert.deepEqual(overview.demoMode, {
+      enabled: false,
+      usedScans: 0,
+      maxScans: 5,
+      remainingScans: 5,
+    });
 
     const healthRes = await fetch(`${srv.baseUrl}/api/system/health`);
     assert.equal(healthRes.status, 200);
@@ -536,5 +553,313 @@ test('tool-level read/unread API persists readAt, broadcasts SSE sync, preserves
     ac.abort();
     if (reader) await reader.cancel().catch(() => {});
     await srv.stop();
+  }
+});
+
+test('demo mode locks management/mutating routes with 403 while keeping read-only routes and SSE open', async () => {
+  const reportId = 'demo_locked_report_01';
+  const srv = await startIsolatedServer({
+    extraEnv: {
+      VIDEORADAR_DEMO_MODE: 'true',
+      VIDEORADAR_DEMO_MAX_SCANS: '5',
+      VIDEORADAR_DISABLE_TELEGRAM: '0',
+    },
+    seedFn: (dataRoot) => {
+      const dataDir = path.join(dataRoot, 'data');
+      const reportsDir = path.join(dataDir, 'reports');
+      fs.mkdirSync(reportsDir, { recursive: true });
+      fs.writeFileSync(
+        path.join(dataDir, 'secrets.json'),
+        JSON.stringify(
+          {
+            telegram: { enabled: true, botToken: '123456789:TEST_TOKEN_DO_NOT_START', allowedChatId: '999999' },
+            cookies: { mode: 'none', browser: 'brave' },
+          },
+          null,
+          2
+        ),
+        'utf8'
+      );
+      fs.writeFileSync(
+        path.join(reportsDir, `${reportId}.json`),
+        JSON.stringify(
+          {
+            videoId: reportId,
+            sourceType: 'video',
+            analysisNumber: 1,
+            displayTitle: 'Demo Rapor',
+            category: 'tech_ai',
+            credibilityScore: 9,
+            usefulnessScore: 8,
+            executiveSummary: 'Salt-okunur demo özet.',
+            analyzedAt: '2026-12-20T10:00:00.000Z',
+            items: [{ name: 'DemoTool', canonicalId: 'demo-tool', actionType: 'installable_tool', summary: 'Test' }],
+            claims: [],
+          },
+          null,
+          2
+        ),
+        'utf8'
+      );
+    },
+  });
+
+  const ac = new AbortController();
+  let reader = null;
+  try {
+    // 1. Read-only endpoints & SSE stay open
+    const ovRes = await fetch(`${srv.baseUrl}/api/overview`);
+    assert.equal(ovRes.status, 200);
+    const ov = await ovRes.json();
+    assert.deepEqual(ov.demoMode, {
+      enabled: true,
+      usedScans: 0,
+      maxScans: 5,
+      remainingScans: 5,
+    });
+    assert.equal(ov.entries.length, 1);
+
+    // 2. Startup banner confirms demo mode & Telegram suppression (flushed by now)
+    assert.match(srv.getStdout(), /Demo Modu:\s*AÇIK/);
+    assert.match(srv.getStdout(), /Telegram kapalı/);
+
+    const reportRes = await fetch(`${srv.baseUrl}/api/reports/${reportId}`);
+    assert.equal(reportRes.status, 200);
+
+    const mdRes = await fetch(`${srv.baseUrl}/api/export/markdown`);
+    assert.equal(mdRes.status, 200);
+
+    const chatsRes = await fetch(`${srv.baseUrl}/api/library/chats`);
+    assert.equal(chatsRes.status, 200);
+    const chatsData = await chatsRes.json();
+    assert.ok(Array.isArray(chatsData.sessions) && chatsData.sessions.length === 1);
+    assert.equal(fs.existsSync(path.join(srv.tempDataRoot, 'data', 'library-chats.json')), false);
+
+    const sseRes = await fetch(`${srv.baseUrl}/api/events`, { signal: ac.signal });
+    assert.equal(sseRes.status, 200);
+    reader = sseRes.body.getReader();
+    const firstChunk = await reader.read();
+    assert.match(new TextDecoder().decode(firstChunk.value || new Uint8Array()), /event:\s*connected/);
+
+    // 3. Management & persistent mutating endpoints must return 403 Forbidden
+    const lockedCases = [
+      ['GET', '/api/integrations'],
+      ['PUT', '/api/integrations/telegram', { enabled: true }],
+      ['PUT', '/api/integrations/cookies', { mode: 'none', browser: 'brave' }],
+      ['GET', '/api/profile'],
+      ['PUT', '/api/profile', { content: '# hacked' }],
+      ['POST', '/api/profile/scan', {}],
+      ['GET', '/api/system/health'],
+      ['POST', '/api/system/startup', { enabled: true }],
+      ['POST', '/api/system/update-ytdlp'],
+      ['GET', '/api/export/backup.zip'],
+      ['DELETE', `/api/reports/${reportId}`],
+      ['POST', '/api/reports/bulk-delete', { reportIds: [reportId] }],
+      ['PUT', `/api/reports/${reportId}/read`, { read: true }],
+      ['PUT', '/api/user-notes', { canonicalId: 'demo-tool', status: 'saved', note: 'test' }],
+      ['PUT', '/api/user-notes/read', { canonicalId: 'demo-tool', read: true }],
+      ['POST', '/api/library/chats', { scope: 'all' }],
+      ['PATCH', '/api/library/chats/chat_demo_1', { title: 'x' }],
+      ['DELETE', '/api/library/chats/chat_demo_1'],
+    ];
+
+    for (const [method, endpoint, payload] of lockedCases) {
+      const res = await fetch(`${srv.baseUrl}${endpoint}`, {
+        method,
+        headers: payload ? { 'Content-Type': 'application/json' } : undefined,
+        body: payload ? JSON.stringify(payload) : undefined,
+      });
+      assert.equal(res.status, 403, `Expected 403 for ${method} ${endpoint}, got ${res.status}`);
+      const body = await res.json();
+      assert.equal(typeof body.error, 'string');
+      assert.ok(body.error.length > 0);
+    }
+
+    // Seeded report was never deleted and user-notes.json was never written
+    assert.equal(fs.existsSync(path.join(srv.tempDataRoot, 'data', 'reports', `${reportId}.json`)), true);
+    assert.equal(fs.existsSync(path.join(srv.tempDataRoot, 'data', 'user-notes.json')), false);
+  } finally {
+    ac.abort();
+    if (reader) await reader.cancel().catch(() => {});
+    await srv.stop();
+  }
+});
+
+test('demo mode enforces scan quota (429), max-2 concurrency limit, duplicate bypass, and invalid max-scans fallback', async () => {
+  // Part A: Concurrency limit (max 2) + duplicate URL does not consume quota + invalid max-scans falls back to 5
+  const srvA = await startIsolatedServer({
+    extraEnv: {
+      VIDEORADAR_DEMO_MODE: '1',
+      VIDEORADAR_DEMO_MAX_SCANS: '-3',
+    },
+    seedFn: (dataRoot) => {
+      const reportsDir = path.join(dataRoot, 'data', 'reports');
+      fs.mkdirSync(reportsDir, { recursive: true });
+      fs.writeFileSync(
+        path.join(reportsDir, 'archived_demo_url.json'),
+        JSON.stringify(
+          {
+            videoId: 'archived_demo_url',
+            sourceType: 'article',
+            analysisNumber: 1,
+            displayTitle: 'Arşivli Bağlantı',
+            video: { originalUrl: 'https://1.1.1.1/archived-demo' },
+            credibilityScore: 8,
+            usefulnessScore: 7,
+            items: [],
+            claims: [],
+          },
+          null,
+          2
+        ),
+        'utf8'
+      );
+    },
+  });
+
+  try {
+    const ovA = await (await fetch(`${srvA.baseUrl}/api/overview`)).json();
+    assert.deepEqual(ovA.demoMode, {
+      enabled: true,
+      usedScans: 0,
+      maxScans: 5,
+      remainingScans: 5,
+    });
+
+    // Duplicate URL lookup does NOT consume demo scan quota
+    const dupRes = await fetch(`${srvA.baseUrl}/api/extract/batch`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ urls: ['https://1.1.1.1/archived-demo'], force: false }),
+    });
+    assert.equal(dupRes.status, 202);
+    const dupData = await dupRes.json();
+    assert.equal(dupData.duplicates.length, 1);
+    assert.equal(dupData.jobs.length, 0);
+    assert.equal(dupData.demoMode.usedScans, 0);
+
+    // Submitting 3 new URLs in a single batch exceeds max-2 concurrent demo job guard -> 429
+    const burstRes = await fetch(`${srvA.baseUrl}/api/extract/batch`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        urls: ['https://1.1.1.1/demo-1', 'https://1.1.1.1/demo-2', 'https://1.1.1.1/demo-3'],
+      }),
+    });
+    assert.equal(burstRes.status, 429);
+    const burstData = await burstRes.json();
+    assert.equal(burstData.code, 'DEMO_CONCURRENCY_LIMIT');
+    assert.equal(burstData.demoMode.usedScans, 0);
+  } finally {
+    await srvA.stop();
+  }
+
+  // Part B: Exact 429 quota-exhausted behavior across all scan & library chat endpoints
+  const srvB = await startIsolatedServer({
+    extraEnv: {
+      VIDEORADAR_DEMO_MODE: 'true',
+      VIDEORADAR_DEMO_MAX_SCANS: '2',
+    },
+    seedFn: (dataRoot) => {
+      for (const id of ['demo_q_1', 'demo_q_2', 'demo_q_3']) {
+        const dir = path.join(dataRoot, 'data', 'inbox', id);
+        fs.mkdirSync(dir, { recursive: true });
+        fs.writeFileSync(
+          path.join(dir, 'meta.json'),
+          JSON.stringify({ videoId: id, title: `Demo ${id}`, sourceType: 'video' }, null, 2),
+          'utf8'
+        );
+      }
+    },
+  });
+
+  try {
+    const scan1 = await fetch(`${srvB.baseUrl}/api/analyze/demo_q_1`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ analysisMode: 'fast' }),
+    });
+    assert.equal(scan1.status, 202);
+    const scan1Data = await scan1.json();
+    assert.deepEqual(scan1Data.demoMode, {
+      enabled: true,
+      usedScans: 1,
+      maxScans: 2,
+      remainingScans: 1,
+    });
+
+    const scan2 = await fetch(`${srvB.baseUrl}/api/analyze/demo_q_2`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ analysisMode: 'fast' }),
+    });
+    assert.equal(scan2.status, 202);
+    const scan2Data = await scan2.json();
+    assert.deepEqual(scan2Data.demoMode, {
+      enabled: true,
+      usedScans: 2,
+      maxScans: 2,
+      remainingScans: 0,
+    });
+
+    const expectedQuotaMsg =
+      'Canlı demo tarama kotası doldu (2/2). Mevcut arşiv ve raporları incelemeye devam edebilirsiniz.';
+
+    // 3rd analyze -> 429
+    const scan3 = await fetch(`${srvB.baseUrl}/api/analyze/demo_q_3`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ analysisMode: 'fast' }),
+    });
+    assert.equal(scan3.status, 429);
+    const scan3Data = await scan3.json();
+    assert.equal(scan3Data.error, expectedQuotaMsg);
+
+    // POST /api/extract/batch -> 429
+    const batchOver = await fetch(`${srvB.baseUrl}/api/extract/batch`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ urls: ['https://1.1.1.1/over-quota'] }),
+    });
+    assert.equal(batchOver.status, 429);
+    assert.equal((await batchOver.json()).error, expectedQuotaMsg);
+
+    // POST /api/extract/url -> 429
+    const urlOver = await fetch(`${srvB.baseUrl}/api/extract/url`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ url: 'https://1.1.1.1/over-quota-single' }),
+    });
+    assert.equal(urlOver.status, 429);
+    assert.equal((await urlOver.json()).error, expectedQuotaMsg);
+
+    // POST /api/extract/upload -> 429 (rejected before writing upload file)
+    const uploadOver = await fetch(`${srvB.baseUrl}/api/extract/upload`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/octet-stream', 'X-Filename': 'demo.mp4' },
+      body: Buffer.from('tiny'),
+    });
+    assert.equal(uploadOver.status, 429);
+    assert.equal((await uploadOver.json()).error, expectedQuotaMsg);
+
+    // POST /api/library/chat -> 429
+    const chatOver = await fetch(`${srvB.baseUrl}/api/library/chat`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ messages: [{ role: 'user', content: 'Hangi araçlar var?' }] }),
+    });
+    assert.equal(chatOver.status, 429);
+    assert.equal((await chatOver.json()).error, expectedQuotaMsg);
+
+    // Overview reflects exhausted quota accurately
+    const ovB = await (await fetch(`${srvB.baseUrl}/api/overview`)).json();
+    assert.deepEqual(ovB.demoMode, {
+      enabled: true,
+      usedScans: 2,
+      maxScans: 2,
+      remainingScans: 0,
+    });
+  } finally {
+    await srvB.stop();
   }
 });

@@ -139,6 +139,8 @@ const state = {
   userNoteFeedbackTimers: new WeakMap(),
   activeJobs: new Map(),
   asrConfig: null,
+  demoMode: { enabled: false, usedScans: 0, maxScans: 5, remainingScans: 5 },
+  radarSubmitting: false,
   detailCache: new Map(),
   lightbox: { items: [], index: 0 },
   profileLoaded: false,
@@ -691,12 +693,16 @@ async function loadOverview(silent = false) {
     state.channels = data.channels || [];
     state.userNotes = data.userNotes && typeof data.userNotes === 'object' ? data.userNotes : {};
     state.asrConfig = data.asrConfig || null;
+    if (data.demoMode && typeof data.demoMode === 'object') {
+      applyDemoModeState(data.demoMode);
+    }
 
     for (const job of data.activeJobs || []) {
       state.activeJobs.set(job.jobId, job);
     }
 
     updateSidebarMeta();
+    syncDemoModeUi();
     renderRadar();
     renderArchive();
     if (!state.initialReportHandled) {
@@ -754,8 +760,93 @@ function syncOpenReportReadButton(videoId, isRead) {
   btn.setAttribute('aria-pressed', String(Boolean(isRead)));
 }
 
+function applyDemoModeState(rawDemoMode) {
+  if (!rawDemoMode || typeof rawDemoMode !== 'object') return;
+  const maxScans = Number.isInteger(rawDemoMode.maxScans) && rawDemoMode.maxScans > 0 ? rawDemoMode.maxScans : 5;
+  const usedScans = Number.isInteger(rawDemoMode.usedScans) && rawDemoMode.usedScans >= 0 ? rawDemoMode.usedScans : 0;
+  const remainingScans =
+    Number.isInteger(rawDemoMode.remainingScans) && rawDemoMode.remainingScans >= 0
+      ? rawDemoMode.remainingScans
+      : Math.max(0, maxScans - usedScans);
+  state.demoMode = {
+    enabled: Boolean(rawDemoMode.enabled),
+    usedScans,
+    maxScans,
+    remainingScans,
+  };
+  syncDemoModeUi();
+}
+
+function isDemoQuotaExhausted() {
+  return Boolean(state.demoMode?.enabled && state.demoMode.remainingScans <= 0);
+}
+
+function syncDemoModeUi() {
+  const badge = document.getElementById('demo-mode-badge');
+  const badgeText = document.getElementById('demo-mode-badge-text');
+  const notice = document.getElementById('demo-quota-notice');
+  const submitBtn = document.getElementById('radar-submit-btn');
+  const fileBtn = document.getElementById('file-pick-btn');
+
+  if (!state.demoMode?.enabled) {
+    if (badge) badge.hidden = true;
+    if (notice) {
+      notice.hidden = true;
+      notice.textContent = '';
+    }
+    if (submitBtn && !state.radarSubmitting) {
+      submitBtn.disabled = false;
+      submitBtn.removeAttribute('aria-disabled');
+      submitBtn.removeAttribute('title');
+    }
+    if (fileBtn) {
+      fileBtn.disabled = false;
+      fileBtn.removeAttribute('aria-disabled');
+    }
+    return;
+  }
+
+  const { usedScans, maxScans, remainingScans } = state.demoMode;
+  const exhausted = remainingScans <= 0;
+
+  if (badge && badgeText) {
+    badge.hidden = false;
+    badge.classList.toggle('is-exhausted', exhausted);
+    badgeText.textContent = `Demo Modu · Kalan tarama: ${remainingScans}/${maxScans}`;
+  }
+
+  if (notice) {
+    if (exhausted) {
+      notice.textContent = `Canlı demo tarama kotası doldu (${usedScans}/${maxScans}). Mevcut arşiv ve raporları incelemeye devam edebilirsiniz.`;
+      notice.hidden = false;
+    } else {
+      notice.hidden = true;
+      notice.textContent = '';
+    }
+  }
+
+  if (submitBtn) {
+    const shouldDisable = state.radarSubmitting || exhausted;
+    submitBtn.disabled = shouldDisable;
+    if (exhausted) {
+      submitBtn.setAttribute('aria-disabled', 'true');
+      submitBtn.title = `Canlı demo tarama kotası doldu (${usedScans}/${maxScans}).`;
+    } else {
+      submitBtn.removeAttribute('aria-disabled');
+      submitBtn.removeAttribute('title');
+    }
+  }
+
+  if (fileBtn) {
+    fileBtn.disabled = exhausted;
+    if (exhausted) fileBtn.setAttribute('aria-disabled', 'true');
+    else fileBtn.removeAttribute('aria-disabled');
+  }
+}
+
 async function setReportReadState(videoId, read, { silent = false } = {}) {
   if (!videoId) return;
+  if (state.demoMode?.enabled && silent) return;
   const entry = state.entries.find((e) => e.videoId === videoId);
   const prevRead = Boolean(entry?.isRead);
   const prevReadAt = entry?.readAt || null;
@@ -1621,6 +1712,7 @@ function syncToolReadInDom(canonicalId, isRead) {
 
 function setToolReadState(canonicalId, read, { silent = false } = {}) {
   if (!canonicalId) return Promise.resolve();
+  if (state.demoMode?.enabled && silent) return Promise.resolve();
   const prev = getUserNoteEntry(canonicalId);
   const targetRead = Boolean(read);
 
@@ -2364,6 +2456,7 @@ async function sendLibraryChatMessage(rawText, { selectedCanonicalIds = [] } = {
       body: JSON.stringify(body),
     });
     const data = await res.json();
+    if (data.demoMode) applyDemoModeState(data.demoMode);
     if (!res.ok) {
       throw new Error(data.error || 'Kütüphane sohbeti yanıt veremedi.');
     }
@@ -4598,10 +4691,16 @@ async function submitRadarForm(e, forceOverride = false, overrideUrlsText = null
   errEl.hidden = true;
   dupEl.hidden = true;
 
+  if (isDemoQuotaExhausted()) {
+    syncDemoModeUi();
+    return;
+  }
+
   const urlsText = overrideUrlsText !== null ? overrideUrlsText : input.value.trim();
   if (!urlsText) return;
 
   const force = forceOverride || Boolean(document.getElementById('opt-force')?.checked);
+  state.radarSubmitting = true;
   btn.disabled = true;
   try {
     const res = await fetch('/api/extract/batch', {
@@ -4616,6 +4715,7 @@ async function submitRadarForm(e, forceOverride = false, overrideUrlsText = null
       }),
     });
     const data = await res.json();
+    if (data.demoMode) applyDemoModeState(data.demoMode);
     if (!res.ok) throw new Error(data.error || 'Analiz başlatılamadı.');
 
     for (const job of data.jobs || []) {
@@ -4655,12 +4755,17 @@ async function submitRadarForm(e, forceOverride = false, overrideUrlsText = null
     errEl.textContent = err.message;
     errEl.hidden = false;
   } finally {
-    btn.disabled = false;
+    state.radarSubmitting = false;
+    syncDemoModeUi();
   }
 }
 
 async function uploadVideoFile(file) {
   if (!file) return;
+  if (isDemoQuotaExhausted()) {
+    syncDemoModeUi();
+    return;
+  }
   const errEl = document.getElementById('radar-error');
   errEl.hidden = true;
   showToast(`Yükleniyor: ${file.name}`);
@@ -4677,6 +4782,7 @@ async function uploadVideoFile(file) {
       body: file,
     });
     const data = await res.json();
+    if (data.demoMode) applyDemoModeState(data.demoMode);
     if (!res.ok) throw new Error(data.error || 'Video yüklenemedi.');
     if (data.job) state.activeJobs.set(data.job.jobId, data.job);
     updateSidebarMeta();
@@ -4696,6 +4802,7 @@ async function triggerAgyAnalysis(videoId) {
       body: JSON.stringify({ analysisMode: state.analysisMode }),
     });
     const data = await res.json();
+    if (data.demoMode) applyDemoModeState(data.demoMode);
     if (!res.ok) throw new Error(data.error || 'Başlatılamadı.');
     state.activeJobs.set(data.job.jobId, data.job);
     setView('radar');
@@ -4741,6 +4848,15 @@ function connectEvents() {
       state.activeJobs.set(job.jobId, job);
       updateSidebarMeta();
       renderRadar();
+    } catch {
+      // ignore
+    }
+  });
+
+  es.addEventListener('demo', (ev) => {
+    try {
+      const demo = JSON.parse(ev.data);
+      applyDemoModeState(demo);
     } catch {
       // ignore
     }

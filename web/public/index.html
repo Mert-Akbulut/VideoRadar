@@ -84,6 +84,10 @@
             <h1 id="heading-radar">Radar</h1>
             <p class="view-lead">Video, slayt, haber veya makale linklerini tek tek ya da alt alta yapıştırın; ön işleme ve canlı doğrulama otomatik sırayla tamamlanır.</p>
           </div>
+          <div class="demo-mode-badge" id="demo-mode-badge" role="status" aria-live="polite" hidden>
+            <span class="demo-mode-dot" aria-hidden="true"></span>
+            <span id="demo-mode-badge-text"></span>
+          </div>
         </header>
 
         <!-- Real-Data 4-Metric Studio KPI Strip -->
@@ -182,6 +186,7 @@
           </form>
 
           <div class="inline-alert" id="radar-error" role="alert" hidden></div>
+          <div class="demo-quota-notice" id="demo-quota-notice" role="status" aria-live="polite" hidden></div>
           <div id="duplicate-notice" class="duplicate-banner" hidden></div>
         </div>
 

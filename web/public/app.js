@@ -781,6 +781,10 @@ function isDemoQuotaExhausted() {
   return Boolean(state.demoMode?.enabled && state.demoMode.remainingScans <= 0);
 }
 
+function isReadTrackingEnabled() {
+  return !state.demoMode?.enabled;
+}
+
 function syncDemoModeUi() {
   const badge = document.getElementById('demo-mode-badge');
   const badgeText = document.getElementById('demo-mode-badge-text');
@@ -845,8 +849,7 @@ function syncDemoModeUi() {
 }
 
 async function setReportReadState(videoId, read, { silent = false } = {}) {
-  if (!videoId) return;
-  if (state.demoMode?.enabled && silent) return;
+  if (!videoId || !isReadTrackingEnabled()) return;
   const entry = state.entries.find((e) => e.videoId === videoId);
   const prevRead = Boolean(entry?.isRead);
   const prevReadAt = entry?.readAt || null;
@@ -1188,7 +1191,7 @@ function renderRadar() {
         </div>
       `;
 
-      const isUnread = Boolean(e.hasReport && !e.isRead);
+      const isUnread = isReadTrackingEnabled() && Boolean(e.hasReport && !e.isRead);
       return `
         <button type="button" class="recent-card m-focus-ring ${isUnread ? 'is-unread' : ''}" data-open-report="${escapeHtml(e.videoId)}" data-from-view="radar">
           ${coverHtml}
@@ -1682,7 +1685,7 @@ function applyLocalToolReadState(canonicalId, isRead, readAt = null) {
 
 function syncToolReadInDom(canonicalId, isRead) {
   if (!canonicalId) return;
-  const unread = !isRead;
+  const unread = isReadTrackingEnabled() && !isRead;
 
   document.querySelectorAll('.tool-list-row[data-canonical-id]').forEach((row) => {
     if (row.dataset.canonicalId !== canonicalId) return;
@@ -1711,8 +1714,7 @@ function syncToolReadInDom(canonicalId, isRead) {
 }
 
 function setToolReadState(canonicalId, read, { silent = false } = {}) {
-  if (!canonicalId) return Promise.resolve();
-  if (state.demoMode?.enabled && silent) return Promise.resolve();
+  if (!canonicalId || !isReadTrackingEnabled()) return Promise.resolve();
   const prev = getUserNoteEntry(canonicalId);
   const targetRead = Boolean(read);
 
@@ -2660,7 +2662,7 @@ function renderToolInspectorMarkup(g) {
     .map((s) => {
       const numPart = s.analysisNumber != null ? `#${s.analysisNumber}` : '';
       const scorePair = `G:${s.cred ?? '—'} · F:${s.useful ?? '—'}`;
-      const isSourceUnread = !s.isRead;
+      const isSourceUnread = isReadTrackingEnabled() && !s.isRead;
       return `
         <div class="inspector-source-item ${isSourceUnread ? 'is-unread' : ''}">
           <div class="inspector-source-info">
@@ -2717,13 +2719,17 @@ function renderToolInspectorMarkup(g) {
             data-compare-toggle="${safeId}"
             aria-pressed="${String(isCompared)}"
           >${isCompared ? `${SVG_ICONS.checkSmall}<span>Seçildi</span>` : `${SVG_ICONS.compare}<span>Kıyasla</span>`}</button>
-          <button
+          ${
+            isReadTrackingEnabled()
+              ? `<button
             type="button"
             class="btn btn-ghost btn-sm m-btn m-focus-ring"
             data-toggle-tool-read="${safeId}"
             data-next-read="${entry.isRead ? 'false' : 'true'}"
             aria-pressed="${String(entry.isRead)}"
-          >${entry.isRead ? 'Okunmadı yap' : 'Okundu işaretle'}</button>
+          >${entry.isRead ? 'Okunmadı yap' : 'Okundu işaretle'}</button>`
+              : ''
+          }
         </div>
       </div>
 
@@ -3096,7 +3102,7 @@ function renderArchive() {
         const isSelected = g.canonicalId === selectedTool.canonicalId;
         const usefulTone = g.hasUsefulScore ? scoreTone(g.maxUseful) : 'none';
         const statusDot = getRowStatusDotMeta(effective);
-        const isToolUnread = !getUserNoteEntry(g.canonicalId).isRead;
+        const isToolUnread = isReadTrackingEnabled() && !getUserNoteEntry(g.canonicalId).isRead;
         const safeId = escapeHtml(g.canonicalId);
 
         return `
@@ -3251,7 +3257,7 @@ function renderArchive() {
               ? `<span class="badge badge-cat">${escapeHtml(categoryLabel(e.category))}</span>`
               : '';
 
-          const isUnread = Boolean(e.hasReport && !e.isRead);
+          const isUnread = isReadTrackingEnabled() && Boolean(e.hasReport && !e.isRead);
           return `
             <article class="archive-row source-card ${isUnread ? 'is-unread' : ''}" data-source-card="${escapeHtml(e.videoId)}" data-analysis-number="${e.analysisNumber != null ? escapeHtml(String(e.analysisNumber)) : ''}">
               <div class="source-card-body">
@@ -3973,13 +3979,17 @@ function renderReportDossier(detail) {
           <div class="cmd-actions" style="align-items:center;">
             ${extUrl ? `<a class="btn btn-secondary btn-sm" href="${escapeHtml(extUrl)}" target="_blank" rel="noopener noreferrer">Orijinal Kaynağı Aç</a>` : ''}
             <button type="button" class="btn btn-ghost btn-sm" data-run-agy="${escapeHtml(videoId)}">Yeniden Analiz Et</button>
-            <button
+            ${
+              isReadTrackingEnabled()
+                ? `<button
               type="button"
               class="btn btn-ghost btn-sm"
               data-toggle-report-read="${escapeHtml(videoId)}"
               data-next-read="${detail.isRead || report.readAt ? 'false' : 'true'}"
               aria-pressed="${String(Boolean(detail.isRead || report.readAt))}"
-            >${detail.isRead || report.readAt ? 'Okunmadı yap' : 'Okundu işaretle'}</button>
+            >${detail.isRead || report.readAt ? 'Okunmadı yap' : 'Okundu işaretle'}</button>`
+                : ''
+            }
           </div>
           <div class="dossier-footnotes">
             <span>Analiz: ${formatDate(report.analyzedAt)}</span>

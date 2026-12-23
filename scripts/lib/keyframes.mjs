@@ -117,23 +117,30 @@ function selectTargetTimestamps(sceneTimes, durationSec, minFrames, maxFrames) {
     .sort((a, b) => a.t - b.t);
 }
 
-function getTileDimensions(width, height, baseWidth = 480) {
+export function toEvenDimension(value, min = 2) {
+  const num = Number(value);
+  if (!Number.isFinite(num) || num <= min) return min % 2 === 0 ? min : min + 1;
+  return Math.max(min, Math.round(num / 2) * 2);
+}
+
+export function getTileDimensions(width, height, baseWidth = 480) {
+  const safeBase = toEvenDimension(baseWidth, 64);
   if (width && height) {
     const ratio = width / height;
     if (ratio < 0.8) {
       // Portrait (Shorts / Reels / TikTok 9:16)
-      const w = Math.min(baseWidth, 360);
-      const h = Math.round((w * 16) / 9);
+      const w = toEvenDimension(Math.min(safeBase, 360), 64);
+      const h = toEvenDimension((w * 16) / 9, 64);
       return { tileW: w, tileH: h, orientation: 'portrait' };
     }
     if (ratio > 1.2) {
       // Landscape (YouTube 16:9)
-      const w = baseWidth;
-      const h = Math.round((w * 9) / 16);
+      const w = safeBase;
+      const h = toEvenDimension((w * 9) / 16, 64);
       return { tileW: w, tileH: h, orientation: 'landscape' };
     }
   }
-  const size = Math.min(baseWidth, 420);
+  const size = toEvenDimension(Math.min(safeBase, 420), 64);
   return { tileW: size, tileH: size, orientation: 'square' };
 }
 
@@ -156,6 +163,8 @@ export async function buildContactSheet({ frames, videoDir, tileW, tileH, cols }
   const contactSheetPath = path.join(videoDir, 'contact_sheet.jpg');
   if (frames.length === 0) return null;
 
+  const safeTileW = toEvenDimension(tileW, 64);
+  const safeTileH = toEvenDimension(tileH, 64);
   const rows = Math.min(4, Math.ceil(frames.length / cols));
   const layoutCols = Math.min(cols, frames.length);
   const fontPath = findSystemFontPath();
@@ -169,7 +178,7 @@ export async function buildContactSheet({ frames, videoDir, tileW, tileH, cols }
     inputs.push('-i', frame.absPath);
     const labelText = `#${String(frame.index).padStart(2, '0')} ${frame.timestampLabel}`.replace(/:/g, '\\:');
 
-    const scalePad = `[${i}:v]scale=${tileW}:${tileH}:force_original_aspect_ratio=decrease,pad=${tileW}:${tileH}:(ow-iw)/2:(oh-ih)/2:color=#0b0f17,setsar=1,format=yuv420p`;
+    const scalePad = `[${i}:v]scale=${safeTileW}:${safeTileH}:force_original_aspect_ratio=decrease:out_range=pc,pad=${safeTileW}:${safeTileH}:(ow-iw)/2:(oh-ih)/2:color=#0b0f17,setsar=1,format=yuvj420p`;
     if (fontPath) {
       filterParts.push(
         `${scalePad},drawbox=x=8:y=8:w=138:h=30:color=black@0.72:t=fill,drawtext=fontfile='${fontPath}':text='${labelText}':fontcolor=white:fontsize=18:x=16:y=15[v${i}]`
@@ -180,7 +189,7 @@ export async function buildContactSheet({ frames, videoDir, tileW, tileH, cols }
     labels.push(`[v${i}]`);
   }
 
-  const stackFilter = `${labels.join('')}concat=n=${frames.length}:v=1:a=0,tile=${layoutCols}x${rows}:padding=8:margin=8:color=#070a10[out]`;
+  const stackFilter = `${labels.join('')}concat=n=${frames.length}:v=1:a=0,tile=${layoutCols}x${rows}:padding=8:margin=8:color=#070a10,format=yuvj420p[out]`;
   const filterComplex = `${filterParts.join(';')};${stackFilter}`;
 
   let res = await runProcess('ffmpeg', [
@@ -194,6 +203,12 @@ export async function buildContactSheet({ frames, videoDir, tileW, tileH, cols }
     '[out]',
     '-frames:v',
     '1',
+    '-update',
+    '1',
+    '-strict',
+    '-1',
+    '-pix_fmt',
+    'yuvj420p',
     '-q:v',
     '3',
     contactSheetPath,
@@ -203,7 +218,7 @@ export async function buildContactSheet({ frames, videoDir, tileW, tileH, cols }
   if (res.code !== 0 || !fs.existsSync(contactSheetPath)) {
     const plainParts = frames.map(
       (_, i) =>
-        `[${i}:v]scale=${tileW}:${tileH}:force_original_aspect_ratio=decrease,pad=${tileW}:${tileH}:(ow-iw)/2:(oh-ih)/2:color=#0b0f17,setsar=1,format=yuv420p[v${i}]`
+        `[${i}:v]scale=${safeTileW}:${safeTileH}:force_original_aspect_ratio=decrease:out_range=pc,pad=${safeTileW}:${safeTileH}:(ow-iw)/2:(oh-ih)/2:color=#0b0f17,setsar=1,format=yuvj420p[v${i}]`
     );
     const plainFilter = `${plainParts.join(';')};${stackFilter}`;
     res = await runProcess('ffmpeg', [
@@ -217,6 +232,12 @@ export async function buildContactSheet({ frames, videoDir, tileW, tileH, cols }
       '[out]',
       '-frames:v',
       '1',
+      '-update',
+      '1',
+      '-strict',
+      '-1',
+      '-pix_fmt',
+      'yuvj420p',
       '-q:v',
       '3',
       contactSheetPath,
@@ -287,8 +308,14 @@ export async function extractKeyframesAndSheet({ videoPath, videoDir, mediaInfo,
       videoPath,
       '-frames:v',
       '1',
+      '-update',
+      '1',
       '-vf',
-      `scale='min(${frameWidth},iw)':-2`,
+      `scale='min(${frameWidth},iw)':-2:out_range=pc,format=yuvj420p`,
+      '-strict',
+      '-1',
+      '-pix_fmt',
+      'yuvj420p',
       '-q:v',
       '2',
       absPath,
